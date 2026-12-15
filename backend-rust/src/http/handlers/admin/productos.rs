@@ -4,8 +4,9 @@ use laravel::model::{create, update};
 use laravel::numeric::Decimal;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
-use serde_json::json;
+use serde_json::{Value, json};
 
+use crate::http::middleware::has_permission;
 use crate::models::{Auditoria, CategoriaInventario, DetalleCompra, DetalleVenta, Producto, Usuario};
 
 #[laravel::query]
@@ -13,6 +14,7 @@ pub struct ProductoFilters {
     pub id_categoria: Option<i64>,
     pub buscar: Option<String>,
     pub activo: Option<bool>,
+    pub stock_bajo: Option<bool>,
 }
 
 #[laravel::input]
@@ -20,8 +22,10 @@ pub struct ProductoFilters {
 pub struct StoreProductoInput {
     #[validate(min_value(1))]
     pub id_categoria: i64,
+    #[serde(alias = "nombre")]
     #[validate(required, max_length(150))]
     pub nombre_p: String,
+    #[serde(alias = "codigo_barras")]
     #[validate(max_length(50))]
     pub codigo_barra: Option<String>,
     #[validate(max_length(255))]
@@ -46,8 +50,10 @@ fn default_stock_minimo() -> i32 {
 #[validate(authenticated)]
 pub struct UpdateProductoInput {
     pub id_categoria: Option<i64>,
+    #[serde(alias = "nombre")]
     #[validate(max_length(150))]
     pub nombre_p: Option<String>,
+    #[serde(alias = "codigo_barras")]
     #[validate(max_length(50))]
     pub codigo_barra: Option<String>,
     #[validate(max_length(255))]
@@ -73,7 +79,57 @@ fn json_error(status: StatusCode, message: &str) -> Response {
     ))
 }
 
-pub async fn index(Query(filters): Query<ProductoFilters>) -> laravel::Result<Json<serde_json::Value>> {
+async fn can_view_costos(id_usuario: i64) -> laravel::Result<bool> {
+    if has_permission(id_usuario, "Inventario", "puede_editar").await? {
+        return Ok(true);
+    }
+    if has_permission(id_usuario, "Inventario", "puede_crear").await? {
+        return Ok(true);
+    }
+    has_permission(id_usuario, "Finanzas", "puede_ver").await
+}
+
+async fn producto_resource(prod: &Producto, puede_ver_costos: bool) -> laravel::Result<Value> {
+    let cat = CategoriaInventario::find(prod.id_categoria).await?;
+    let stock_bajo = prod.stock_actual <= prod.stock_minimo;
+
+    let mut obj = json!({
+        "id": prod.id_producto,
+        "id_producto": prod.id_producto,
+        "nombre": prod.nombre_p,
+        "nombre_p": prod.nombre_p,
+        "codigo_barra": prod.codigo_barra,
+        "codigo_barras": prod.codigo_barra,
+        "foto": prod.foto,
+        "unidad_medida": prod.unidad_medida,
+        "precio_venta_base": prod.precio_venta_base,
+        "stock_actual": prod.stock_actual,
+        "stock_total": prod.stock_actual,
+        "stock_minimo": prod.stock_minimo,
+        "stock_bajo": stock_bajo,
+        "id_categoria": prod.id_categoria,
+        "activo": prod.activo,
+        "creado_en": prod.creado_en.to_string(),
+        "actualizado_en": prod.actualizado_en.to_string(),
+        "categoria": cat.map(|c| json!({
+            "id": c.id_categoria,
+            "id_categoria": c.id_categoria,
+            "id_inventario": c.id_inventario,
+            "nombre": c.nombre,
+        })),
+    });
+
+    if puede_ver_costos && let Some(map) = obj.as_object_mut() {
+        map.insert("precio_compra".to_string(), json!(prod.precio_compra));
+    }
+
+    Ok(obj)
+}
+
+pub async fn index(
+    Authenticated(actor): Authenticated<Usuario>,
+    Query(filters): Query<ProductoFilters>,
+) -> laravel::Result<Json<Value>> {
     let mut query = Producto::query().order_by(Producto::id_producto.desc());
 
     if let Some(id_cat) = filters.id_categoria {
@@ -90,32 +146,41 @@ pub async fn index(Query(filters): Query<ProductoFilters>) -> laravel::Result<Js
         .map(|s| s.trim().to_lowercase())
         .filter(|s| !s.is_empty());
 
-    let data: Vec<Producto> = items
-        .into_iter()
-        .filter(|p| match &search_lower {
-            Some(q) => {
-                p.nombre_p.to_lowercase().contains(q)
-                    || p.codigo_barra.as_deref().is_some_and(|c| c.to_lowercase().contains(q))
+    let ver_costos = can_view_costos(actor.id_usuario).await?;
+    let mut data = Vec::new();
+    for p in items {
+        if filters.stock_bajo == Some(true) && p.stock_actual > p.stock_minimo {
+            continue;
+        }
+        if let Some(ref q) = search_lower {
+            let matches = p.nombre_p.to_lowercase().contains(q)
+                || p.codigo_barra.as_deref().is_some_and(|c| c.to_lowercase().contains(q));
+            if !matches {
+                continue;
             }
-            None => true,
-        })
-        .collect();
+        }
+        data.push(producto_resource(&p, ver_costos).await?);
+    }
 
     Ok(Json(json!({ "data": data })))
 }
 
-pub async fn show(Params(id): Params<i64>) -> laravel::Result<Response> {
+pub async fn show(Authenticated(actor): Authenticated<Usuario>, Params(id): Params<i64>) -> laravel::Result<Response> {
     let Some(producto) = Producto::find(id).await? else {
         return Ok(json_error(StatusCode::NOT_FOUND, "Producto no encontrado."));
     };
+    let ver_costos = can_view_costos(actor.id_usuario).await?;
 
     Ok(Response::new(Json(json!({
         "success": true,
-        "data": producto,
+        "data": producto_resource(&producto, ver_costos).await?,
     }))))
 }
 
-pub async fn buscar_por_codigo(Params(codigo): Params<String>) -> laravel::Result<Response> {
+pub async fn buscar_por_codigo(
+    Authenticated(actor): Authenticated<Usuario>,
+    Params(codigo): Params<String>,
+) -> laravel::Result<Response> {
     let trimmed = codigo.trim();
     let Some(producto) = Producto::first_where(Producto::codigo_barra.eq(trimmed)).await? else {
         return Ok(json_error(
@@ -123,10 +188,11 @@ pub async fn buscar_por_codigo(Params(codigo): Params<String>) -> laravel::Resul
             "No se encontró un producto con ese código de barras.",
         ));
     };
+    let ver_costos = can_view_costos(actor.id_usuario).await?;
 
     Ok(Response::new(Json(json!({
         "success": true,
-        "data": producto,
+        "data": producto_resource(&producto, ver_costos).await?,
     }))))
 }
 
@@ -194,12 +260,14 @@ pub async fn store(
     })
     .await?;
 
+    let ver_costos = can_view_costos(actor.id_usuario).await?;
+
     Ok(Response::new((
         StatusCode::CREATED,
         Json(json!({
             "success": true,
             "message": "Producto creado con éxito.",
-            "data": producto,
+            "data": producto_resource(&producto, ver_costos).await?,
         })),
     )))
 }
@@ -300,10 +368,12 @@ pub async fn update_producto(
         .await;
     }
 
+    let ver_costos = can_view_costos(actor.id_usuario).await?;
+
     Ok(Response::new(Json(json!({
         "success": true,
         "message": "Producto actualizado con éxito.",
-        "data": producto,
+        "data": producto_resource(&producto, ver_costos).await?,
     }))))
 }
 
@@ -324,10 +394,12 @@ pub async fn activar(
     })
     .await?;
 
+    let ver_costos = can_view_costos(actor.id_usuario).await?;
+
     Ok(Response::new(Json(json!({
         "success": true,
         "message": if nuevo_estado { "Producto activado." } else { "Producto desactivado." },
-        "data": producto,
+        "data": producto_resource(&producto, ver_costos).await?,
     }))))
 }
 

@@ -215,5 +215,67 @@ async fn inventario_productos_and_compras_update_stock_end_to_end(app: Applicati
         .await
         .assert_unprocessable();
 
+    // Verify InventarioResource includes categorias on show
+    let inv_show = app
+        .get(format!("/api/admin/inventarios/{id_inv}"))
+        .header("authorization", format!("Bearer {token}"))
+        .await;
+    inv_show.assert_ok();
+    assert_eq!(inv_show.json()["data"]["categorias"].as_array().unwrap().len(), 1);
+
+    // Verify precio_compra is hidden for read-only viewer and visible for admin
+    let lector_rol = create!(Rol {
+        nombre: "LectorInventario",
+        descripcion: Some("Solo lectura sin costos".to_string()),
+    })
+    .await?;
+    let inv_mod = Modulo::first_where(Modulo::nombre.eq("Inventario")).await?.unwrap();
+    create!(PermisoRolModulo {
+        id_rol: lector_rol.id_rol,
+        id_modulo: inv_mod.id_modulo,
+        puede_ver: true,
+    })
+    .await?;
+    let lector = create!(Usuario {
+        nombre: "Lector",
+        apellidos: "Inv",
+        correo: "lector-inv@tienda.local",
+        contrasena: "LectorPassword123!",
+        estado: "activo",
+        password_changed: true,
+    })
+    .await?;
+    create!(UsuarioRol {
+        id_usuario: lector.id_usuario,
+        id_rol: lector_rol.id_rol,
+    })
+    .await?;
+    let lector_login = app
+        .post("/api/admin/auth/login")
+        .json(json!({
+            "correo": "lector-inv@tienda.local",
+            "contrasena": "LectorPassword123!",
+        }))
+        .await
+        .json();
+    let lector_token = lector_login["token"].as_str().unwrap().to_string();
+
+    let prod_lector = app
+        .get(format!("/api/admin/productos/{id_prod}"))
+        .header("authorization", format!("Bearer {lector_token}"))
+        .await;
+    prod_lector.assert_ok();
+    let prod_lector_json = prod_lector.json();
+    assert!(prod_lector_json["data"].get("precio_compra").is_none());
+    assert_eq!(prod_lector_json["data"]["stock_total"], 5);
+    assert_eq!(prod_lector_json["data"]["stock_bajo"], false);
+    assert!(prod_lector_json["data"]["categoria"].is_object());
+
+    let prod_admin = app
+        .get(format!("/api/admin/productos/{id_prod}"))
+        .header("authorization", format!("Bearer {token}"))
+        .await;
+    assert!(prod_admin.json()["data"].get("precio_compra").is_some());
+
     Ok(())
 }

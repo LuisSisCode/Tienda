@@ -3,7 +3,7 @@ use laravel::http::StatusCode;
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::models::{CategoriaInventario, Inventario, Producto, Usuario};
 
@@ -46,7 +46,27 @@ fn json_error(status: StatusCode, message: &str) -> Response {
     ))
 }
 
-pub async fn index(Query(filters): Query<CategoriaFilters>) -> laravel::Result<Json<serde_json::Value>> {
+async fn categoria_resource(cat: &CategoriaInventario) -> laravel::Result<Value> {
+    let inv = Inventario::find(cat.id_inventario).await?;
+
+    Ok(json!({
+        "id": cat.id_categoria,
+        "id_categoria": cat.id_categoria,
+        "id_inventario": cat.id_inventario,
+        "nombre": cat.nombre,
+        "descripcion": cat.descripcion,
+        "activo": cat.activo,
+        "inventario": inv.map(|i| json!({
+            "id": i.id_inventario,
+            "id_inventario": i.id_inventario,
+            "nombre": i.nombre,
+        })),
+        "creado_en": cat.creado_en.to_string(),
+        "actualizado_en": cat.actualizado_en.to_string(),
+    }))
+}
+
+pub async fn index(Query(filters): Query<CategoriaFilters>) -> laravel::Result<Json<Value>> {
     let mut query = CategoriaInventario::query().order_by(CategoriaInventario::id_categoria.desc());
 
     if let Some(id_inv) = filters.id_inventario {
@@ -63,16 +83,17 @@ pub async fn index(Query(filters): Query<CategoriaFilters>) -> laravel::Result<J
         .map(|s| s.trim().to_lowercase())
         .filter(|s| !s.is_empty());
 
-    let data: Vec<CategoriaInventario> = items
-        .into_iter()
-        .filter(|cat| match &search_lower {
-            Some(q) => {
-                cat.nombre.to_lowercase().contains(q)
-                    || cat.descripcion.as_deref().is_some_and(|d| d.to_lowercase().contains(q))
+    let mut data = Vec::new();
+    for cat in items {
+        if let Some(ref q) = search_lower {
+            let matches = cat.nombre.to_lowercase().contains(q)
+                || cat.descripcion.as_deref().is_some_and(|d| d.to_lowercase().contains(q));
+            if !matches {
+                continue;
             }
-            None => true,
-        })
-        .collect();
+        }
+        data.push(categoria_resource(&cat).await?);
+    }
 
     Ok(Json(json!({ "data": data })))
 }
@@ -87,7 +108,7 @@ pub async fn show(Params(id): Params<i64>) -> laravel::Result<Response> {
 
     Ok(Response::new(Json(json!({
         "success": true,
-        "data": categoria,
+        "data": categoria_resource(&categoria).await?,
     }))))
 }
 
@@ -130,7 +151,7 @@ pub async fn store(
         Json(json!({
             "success": true,
             "message": "Categoría de inventario creada con éxito.",
-            "data": categoria,
+            "data": categoria_resource(&categoria).await?,
         })),
     )))
 }
@@ -191,7 +212,7 @@ pub async fn update_categoria(
     Ok(Response::new(Json(json!({
         "success": true,
         "message": "Categoría de inventario actualizada con éxito.",
-        "data": categoria,
+        "data": categoria_resource(&categoria).await?,
     }))))
 }
 
@@ -218,7 +239,7 @@ pub async fn activar(
     Ok(Response::new(Json(json!({
         "success": true,
         "message": if nuevo_estado { "Categoría activada." } else { "Categoría desactivada." },
-        "data": categoria,
+        "data": categoria_resource(&categoria).await?,
     }))))
 }
 
