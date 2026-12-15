@@ -1,0 +1,52 @@
+use laravel::model::model;
+use laravel::numeric::Decimal;
+use laravel::time::Timestamp;
+
+#[model(table = "categoria_financiero")]
+pub struct CategoriaFinanciero {
+    #[key]
+    pub id_movimiento: i64,
+    pub nombre: String,
+    pub tipo: String,
+    pub clasificacion: Option<String>,
+}
+
+#[model(table = "movimiento_financiero")]
+pub struct MovimientoFinanciero {
+    #[key]
+    pub id_financiero: i64,
+    pub id_movimiento: i64,
+    pub id_usuario: i64,
+    pub id_venta: Option<i64>,
+    pub monto: Decimal,
+    pub descripcion: Option<String>,
+    pub numero_comprobante: Option<String>,
+    #[default]
+    pub fecha: Timestamp,
+    #[default]
+    pub creado_en: Timestamp,
+}
+
+#[model(table = "configuracion")]
+pub struct Configuracion {
+    #[key]
+    pub id_configuracion: i64,
+    pub id_usuario: Option<i64>,
+    pub clave: String,
+    pub valor: String,
+    pub descripcion: Option<String>,
+}
+
+#[model(table = "auditoria")]
+pub struct Auditoria {
+    #[key]
+    pub id_auditoria: i64,
+    pub id_usuario: Option<i64>,
+    pub tabla_afectada: String,
+    pub id_registro: i64,
+    pub accion: String,
+    pub datos_antes: Option<serde_json::Value>,
+    pub datos_despues: Option<serde_json::Value>,
+    #[default]
+    pub fecha: Timestamp,
+}

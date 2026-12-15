@@ -1,12 +1,11 @@
 use laravel::db::seeder;
 use laravel::model::create;
 
-use crate::models::{Modulo, PermisoRolModulo, Rol, User, Usuario, UsuarioRol};
+use crate::models::{CategoriaFinanciero, MetodoPago, Modulo, PermisoRolModulo, Rol, User, Usuario, UsuarioRol};
 
 pub const DEFAULT_MODULOS: &[&str] = &[
     "Inventario",
     "Ventas",
-    "Alquileres",
     "Finanzas",
     "Usuarios",
     "RolesPermisos",
@@ -50,6 +49,34 @@ pub async fn seed_rbac_defaults() -> laravel::Result<Rol> {
                 puede_editar: true,
                 puede_eliminar: true,
                 puede_revertir: true,
+            })
+            .await?;
+        }
+    }
+
+    for nombre in ["Efectivo", "QR", "Tarjeta"] {
+        if MetodoPago::first_where(MetodoPago::nombre.eq(nombre)).await?.is_none() {
+            create!(MetodoPago {
+                nombre: nombre,
+                activo: true,
+            })
+            .await?;
+        }
+    }
+
+    for (nombre, tipo, clasificacion) in [
+        ("Venta de productos", "ingreso", "operativo"),
+        ("Compra de mercadería", "egreso", "operativo"),
+        ("Gasto operativo", "egreso", "administrativo"),
+    ] {
+        if CategoriaFinanciero::first_where(CategoriaFinanciero::nombre.eq(nombre))
+            .await?
+            .is_none()
+        {
+            create!(CategoriaFinanciero {
+                nombre: nombre,
+                tipo: tipo,
+                clasificacion: Some(clasificacion.to_string()),
             })
             .await?;
         }

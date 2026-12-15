@@ -3,7 +3,10 @@ use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 use serde_json::json;
 
-use crate::http::handlers::admin::{auth, dispositivos, roles, usuarios};
+use crate::http::handlers::admin::{
+    auth, cajas, categorias_inventario, compras, config_auditoria, dispositivos, finanzas, inventarios, metodos_pago,
+    productos, roles, usuarios, ventas,
+};
 use crate::http::middleware::{PqcTokens, check_permission, ensure_active_account, require_token_ability};
 
 pub fn routes(route: &mut Router) {
@@ -82,6 +85,137 @@ pub fn routes(route: &mut Router) {
                         .middleware(check_permission("RolesPermisos".into(), "puede_eliminar".into()))
                         .group(|route| {
                             route.delete("/roles/{id}", roles::destroy);
+                        });
+
+                    route
+                        .middleware(check_permission("Inventario".into(), "puede_ver".into()))
+                        .group(|route| {
+                            route.get("/productos/buscar-por-codigo/{codigo}", productos::buscar_por_codigo);
+                            route.get("/productos", productos::index);
+                            route.get("/productos/{id}", productos::show);
+                            route.get("/inventarios", inventarios::index);
+                            route.get("/inventarios/{id}", inventarios::show);
+                            route.get("/categorias-inventario", categorias_inventario::index);
+                            route.get("/categorias-inventario/{id}", categorias_inventario::show);
+                            route.get("/compras/saldo-cajas-cerradas", compras::saldo_cajas_cerradas);
+                            route.get("/compras", compras::index);
+                            route.get("/compras/{id}", compras::show);
+                        });
+
+                    route
+                        .middleware(check_permission("Inventario".into(), "puede_crear".into()))
+                        .group(|route| {
+                            route.post("/productos", productos::store);
+                            route.post("/inventarios", inventarios::store);
+                            route.post("/categorias-inventario", categorias_inventario::store);
+                            route.post("/compras", compras::store);
+                        });
+
+                    route
+                        .middleware(check_permission("Inventario".into(), "puede_editar".into()))
+                        .group(|route| {
+                            route.put("/productos/{id}", productos::update_producto);
+                            route.post("/productos/{id}", productos::update_producto);
+                            route.put("/inventarios/{id}", inventarios::update_inventario);
+                            route.post("/inventarios/{id}", inventarios::update_inventario);
+                            route.put("/categorias-inventario/{id}", categorias_inventario::update_categoria);
+                            route.post("/categorias-inventario/{id}", categorias_inventario::update_categoria);
+                            route.put("/compras/{id}", compras::update_compra);
+                            route.patch("/productos/{id}/activar", productos::activar);
+                            route.patch("/inventarios/{id}/activar", inventarios::activar);
+                            route.patch("/categorias-inventario/{id}/activar", categorias_inventario::activar);
+                        });
+
+                    route
+                        .middleware(check_permission("Inventario".into(), "puede_eliminar".into()))
+                        .group(|route| {
+                            route.delete("/productos/{id}", productos::destroy);
+                            route.delete("/inventarios/{id}", inventarios::destroy);
+                            route.delete("/categorias-inventario/{id}", categorias_inventario::destroy);
+                            route.delete("/compras/{id}", compras::destroy);
+                        });
+
+                    route
+                        .middleware(check_permission("Ventas".into(), "puede_ver".into()))
+                        .group(|route| {
+                            route.get("/ventas", ventas::index);
+                            route.get("/ventas/{id}", ventas::show);
+                            route.get("/metodos-pago", metodos_pago::index);
+                            route.get("/metodos-pago/{id}", metodos_pago::show);
+                            route.get("/cajas", cajas::index);
+                            route.get("/cajas/activa", cajas::activa);
+                            route.get("/cajas/{id}/resumen", cajas::resumen);
+                        });
+
+                    route
+                        .middleware(check_permission("Ventas".into(), "puede_crear".into()))
+                        .group(|route| {
+                            route.post("/ventas", ventas::store);
+                            route.post("/metodos-pago", metodos_pago::store);
+                            route.post("/cajas/abrir", cajas::abrir);
+                        });
+
+                    route
+                        .middleware(check_permission("Ventas".into(), "puede_editar".into()))
+                        .group(|route| {
+                            route.put("/metodos-pago/{id}", metodos_pago::update_metodo);
+                            route.patch("/metodos-pago/{id}/activar", metodos_pago::activar);
+                            route.post("/cajas/cerrar", cajas::cerrar);
+                        });
+
+                    route
+                        .middleware(check_permission("Ventas".into(), "puede_eliminar".into()))
+                        .group(|route| {
+                            route.delete("/metodos-pago/{id}", metodos_pago::destroy);
+                        });
+
+                    route
+                        .middleware(check_permission("Ventas".into(), "puede_revertir".into()))
+                        .group(|route| {
+                            route.post("/ventas/{id}/revert", ventas::revert);
+                        });
+
+                    route
+                        .middleware(check_permission("Finanzas".into(), "puede_ver".into()))
+                        .group(|route| {
+                            route.get("/finanzas/movimientos", finanzas::movimientos_index);
+                            route.get("/finanzas/balance", finanzas::balance);
+                            route.get("/categorias-financieras", finanzas::categorias_index);
+                            route.get("/categorias-financieras/{id}", finanzas::categorias_show);
+                        });
+
+                    route
+                        .middleware(check_permission("Finanzas".into(), "puede_crear".into()))
+                        .group(|route| {
+                            route.post("/finanzas/movimientos", finanzas::movimientos_store);
+                            route.post("/categorias-financieras", finanzas::categorias_store);
+                        });
+
+                    route
+                        .middleware(check_permission("Finanzas".into(), "puede_editar".into()))
+                        .group(|route| {
+                            route.put("/categorias-financieras/{id}", finanzas::categorias_update);
+                        });
+
+                    route
+                        .middleware(check_permission("Finanzas".into(), "puede_eliminar".into()))
+                        .group(|route| {
+                            route.delete("/categorias-financieras/{id}", finanzas::categorias_destroy);
+                        });
+
+                    route
+                        .middleware(check_permission("Configuracion".into(), "puede_ver".into()))
+                        .group(|route| {
+                            route.get("/modulos", config_auditoria::modulos_index);
+                            route.get("/auditorias", config_auditoria::auditoria_index);
+                            route.get("/auditorias/{id}", config_auditoria::auditoria_show);
+                            route.get("/configuraciones", config_auditoria::config_index);
+                        });
+
+                    route
+                        .middleware(check_permission("Configuracion".into(), "puede_editar".into()))
+                        .group(|route| {
+                            route.put("/configuraciones/{clave}", config_auditoria::config_update);
                         });
                 });
             });
