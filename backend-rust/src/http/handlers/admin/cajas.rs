@@ -6,7 +6,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::json;
 
-use crate::models::{Auditoria, Caja, Usuario, Venta};
+use crate::models::{Auditoria, Caja, MovimientoCaja, Usuario, Venta};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -24,6 +24,16 @@ pub struct CerrarCajaInput {
     pub observaciones: Option<String>,
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+pub struct MovimientoCajaInput {
+    #[validate(required)]
+    pub tipo: String,
+    pub monto: Decimal,
+    #[validate(required, max_length(200))]
+    pub descripcion: String,
+}
+
 fn json_error(status: StatusCode, message: &str) -> Response {
     Response::new((
         status,
@@ -32,6 +42,26 @@ fn json_error(status: StatusCode, message: &str) -> Response {
             "message": message,
         })),
     ))
+}
+
+async fn calc_movimientos_caja(id_caja: i64) -> laravel::Result<(Vec<MovimientoCaja>, Decimal, Decimal)> {
+    let movs = MovimientoCaja::query()
+        .filter(MovimientoCaja::id_caja.eq(id_caja))
+        .order_by(MovimientoCaja::id_movimiento_caja.desc())
+        .get()
+        .await?;
+
+    let mut ingresos = Decimal::from(0);
+    let mut egresos = Decimal::from(0);
+    for m in &movs {
+        if m.tipo == "ingreso" {
+            ingresos += m.monto.clone();
+        } else {
+            egresos += m.monto.clone();
+        }
+    }
+
+    Ok((movs, ingresos, egresos))
 }
 
 pub async fn index() -> laravel::Result<Json<serde_json::Value>> {
@@ -62,7 +92,9 @@ pub async fn resumen(Params(id): Params<i64>) -> laravel::Result<Response> {
         total_ventas += v.total.clone();
     }
 
-    let monto_esperado = caja.monto_apertura.clone() + total_ventas.clone();
+    let (movimientos, ingresos_caja, egresos_caja) = calc_movimientos_caja(id).await?;
+    let monto_esperado =
+        caja.monto_apertura.clone() + total_ventas.clone() + ingresos_caja.clone() - egresos_caja.clone();
 
     Ok(Response::new(Json(json!({
         "success": true,
@@ -70,9 +102,66 @@ pub async fn resumen(Params(id): Params<i64>) -> laravel::Result<Response> {
             "caja": caja,
             "cantidad_ventas": ventas.len(),
             "total_ventas": total_ventas,
+            "ingresos_caja": ingresos_caja,
+            "egresos_caja": egresos_caja,
             "monto_esperado": monto_esperado,
+            "movimientos": movimientos,
         },
     }))))
+}
+
+pub async fn registrar_movimiento(
+    Authenticated(actor): Authenticated<Usuario>,
+    Valid(form): Valid<MovimientoCajaInput>,
+) -> laravel::Result<Response> {
+    let tipo = form.tipo.trim().to_lowercase();
+    if !matches!(tipo.as_str(), "ingreso" | "egreso") {
+        return Ok(json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "El tipo de movimiento debe ser 'ingreso' o 'egreso'.",
+        ));
+    }
+    if form.monto <= Decimal::from(0) {
+        return Ok(json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "El monto debe ser mayor a cero.",
+        ));
+    }
+
+    let Some(caja) = Caja::first_where(Caja::estado.eq("abierta")).await? else {
+        return Ok(json_error(
+            StatusCode::CONFLICT,
+            "No hay ninguna caja abierta en este momento.",
+        ));
+    };
+
+    let mov = create!(MovimientoCaja {
+        id_caja: caja.id_caja,
+        id_usuario: actor.id_usuario,
+        tipo: tipo.as_str(),
+        monto: form.monto,
+        descripcion: form.descripcion.trim(),
+    })
+    .await?;
+
+    let _ = create!(Auditoria {
+        id_usuario: Some(actor.id_usuario),
+        tabla_afectada: "movimientos_caja",
+        id_registro: mov.id_movimiento_caja,
+        accion: "MOVIMIENTO_CAJA_REGISTRADO",
+        datos_antes: None,
+        datos_despues: Some(json!({ "id_caja": mov.id_caja, "tipo": mov.tipo, "monto": mov.monto })),
+    })
+    .await;
+
+    Ok(Response::new((
+        StatusCode::CREATED,
+        Json(json!({
+            "success": true,
+            "message": "Movimiento de caja registrado correctamente.",
+            "data": mov,
+        })),
+    )))
 }
 
 pub async fn abrir(
@@ -150,7 +239,8 @@ pub async fn cerrar(
     for v in &ventas {
         total_ventas += v.total.clone();
     }
-    let esperado = caja.monto_apertura.clone() + total_ventas;
+    let (_, ingresos_caja, egresos_caja) = calc_movimientos_caja(caja.id_caja).await?;
+    let esperado = caja.monto_apertura.clone() + total_ventas + ingresos_caja - egresos_caja;
     let monto_cierre = form.monto_cierre.unwrap_or(esperado);
     if monto_cierre < Decimal::from(0) {
         return Ok(json_error(

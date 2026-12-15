@@ -267,5 +267,106 @@ async fn caja_venta_revert_finanzas_and_config_work_end_to_end(app: Application)
         .await
         .assert_forbidden();
 
+    // Clientes CRUD + duplicate cedula_i (422)
+    let cli = app
+        .post("/api/admin/clientes")
+        .header("authorization", format!("Bearer {token}"))
+        .json(json!({
+            "nombre": "María López",
+            "telefono": "70012345",
+            "cedula_i": "1234567",
+            "direccion": "Av. Principal #10",
+        }))
+        .await;
+    cli.assert_created();
+    let id_cli = cli.json()["data"]["id"].as_i64().unwrap();
+
+    app.post("/api/admin/clientes")
+        .header("authorization", format!("Bearer {token}"))
+        .json(json!({ "nombre": "Duplicado", "cedula_i": "1234567" }))
+        .await
+        .assert_unprocessable();
+
+    app.patch(format!("/api/admin/clientes/{id_cli}/activar"))
+        .header("authorization", format!("Bearer {token}"))
+        .await
+        .assert_ok();
+
+    // Caja movimientos (ingreso +25.00)
+    app.post("/api/admin/cajas/movimientos")
+        .header("authorization", format!("Bearer {token}"))
+        .json(json!({
+            "tipo": "ingreso",
+            "monto": "25.00",
+            "descripcion": "Sencillo adicional",
+        }))
+        .await
+        .assert_created();
+
+    // Mixed pagos venta (3 units * 150 = 450: 200 Efectivo + 250 QR) + partial devolucion (1 unit)
+    let qr = match MetodoPago::first_where(MetodoPago::nombre.eq("QR")).await? {
+        Some(m) => m,
+        None => {
+            create!(MetodoPago {
+                nombre: "QR",
+                activo: true,
+            })
+            .await?
+        }
+    };
+
+    let venta_mix = app
+        .post("/api/admin/ventas")
+        .header("authorization", format!("Bearer {token}"))
+        .json(json!({
+            "cliente_nombre": "María López",
+            "pagos": [
+                { "id_metodo_pago": id_metodo, "monto": "200.00" },
+                { "id_metodo_pago": qr.id_metodo_p, "monto": "250.00" }
+            ],
+            "detalles": [{ "id_producto": id_prod, "cantidad": 3 }]
+        }))
+        .await;
+    venta_mix.assert_created();
+    let mix_json = venta_mix.json();
+    let id_venta_mix = mix_json["data"]["id"].as_i64().unwrap();
+    let id_det_mix = mix_json["data"]["detalles"][0]["id"].as_i64().unwrap();
+    assert_eq!(mix_json["data"]["pagos"].as_array().unwrap().len(), 2);
+    assert!(
+        mix_json["data"]["metodo_pago"]["nombre"]
+            .as_str()
+            .unwrap()
+            .starts_with("Mixto")
+    );
+
+    // Partial devolucion of 1 unit (150.00) -> stock 7 -> 8
+    let dev_res = app
+        .post(format!("/api/admin/ventas/{id_venta_mix}/devolucion"))
+        .header("authorization", format!("Bearer {token}"))
+        .json(json!({
+            "motivo": "Cambio de talla",
+            "detalles": [{ "id_detalle_v": id_det_mix, "cantidad": 1 }]
+        }))
+        .await;
+    dev_res.assert_created();
+    assert_eq!(dev_res.json()["data"]["monto_reembolso"], "150.00");
+
+    // Cannot over-return (> 2 remaining)
+    app.post(format!("/api/admin/ventas/{id_venta_mix}/devolucion"))
+        .header("authorization", format!("Bearer {token}"))
+        .json(json!({
+            "motivo": "Intento exceso",
+            "detalles": [{ "id_detalle_v": id_det_mix, "cantidad": 3 }]
+        }))
+        .await
+        .assert_unprocessable();
+
+    let venta_after_dev = app
+        .get(format!("/api/admin/ventas/{id_venta_mix}"))
+        .header("authorization", format!("Bearer {token}"))
+        .await;
+    assert_eq!(venta_after_dev.json()["data"]["total_devuelto"], "150.00");
+    assert_eq!(venta_after_dev.json()["data"]["total_neto"], "300.00");
+
     Ok(())
 }

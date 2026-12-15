@@ -1,8 +1,10 @@
 pub mod auth;
 pub mod cajas;
 pub mod categorias_inventario;
+pub mod clientes;
 pub mod compras;
 pub mod config_auditoria;
+pub mod devoluciones;
 pub mod dispositivos;
 pub mod finanzas;
 pub mod inventarios;

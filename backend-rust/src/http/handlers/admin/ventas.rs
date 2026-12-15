@@ -10,8 +10,8 @@ use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
 use crate::models::{
-    Auditoria, Caja, CategoriaFinanciero, DetalleVenta, MetodoPago, MovimientoFinanciero, Producto, Rol, Usuario,
-    UsuarioRol, Venta,
+    Auditoria, Caja, CategoriaFinanciero, DetalleDevolucion, DetalleVenta, MetodoPago, MovimientoFinanciero, Producto,
+    Rol, Usuario, UsuarioRol, Venta, VentaPago,
 };
 
 #[laravel::query]
@@ -99,13 +99,45 @@ async fn venta_resource(venta: &Venta) -> laravel::Result<Value> {
         .get()
         .await?;
 
+    let venta_pagos = VentaPago::query()
+        .filter(VentaPago::id_venta.eq(venta.id_venta))
+        .order_by(VentaPago::id_pago.asc())
+        .get()
+        .await?;
+    let mut pagos_json = Vec::with_capacity(venta_pagos.len());
+    let mut metodo_nombres = Vec::with_capacity(venta_pagos.len());
+    for vp in &venta_pagos {
+        let mp = MetodoPago::find(vp.id_metodo_pago).await?;
+        let nombre = mp.map(|m| m.nombre).unwrap_or_else(|| "Método".to_string());
+        metodo_nombres.push(nombre.clone());
+        pagos_json.push(json!({
+            "id_metodo_pago": vp.id_metodo_pago,
+            "metodo": nombre,
+            "monto": vp.monto,
+        }));
+    }
+
+    let mut total_devuelto = Decimal::from(0);
     let mut detalles_json = Vec::with_capacity(detalles.len());
     for det in detalles {
         let prod = Producto::find(det.id_producto).await?;
+        let devs = DetalleDevolucion::query()
+            .filter(DetalleDevolucion::id_detalle_v.eq(det.id_detalle_v))
+            .get()
+            .await?;
+        let cant_devuelta: i32 = devs.iter().map(|d| d.cantidad).sum();
+        let mut monto_dev = Decimal::from(0);
+        for d in devs {
+            monto_dev += d.monto_devuelto;
+        }
+        total_devuelto += monto_dev.clone();
+
         detalles_json.push(json!({
             "id": det.id_detalle_v,
             "id_producto": det.id_producto,
             "cantidad": det.cantidad,
+            "cantidad_devuelta": cant_devuelta,
+            "monto_devuelto": monto_dev,
             "precio_unitario": det.precio_unitario,
             "subtotal": det.subtotal,
             "anulado": det.anulado,
@@ -120,6 +152,23 @@ async fn venta_resource(venta: &Venta) -> laravel::Result<Value> {
         }));
     }
 
+    let mut total_neto = venta.total.clone() - total_devuelto.clone();
+    if total_neto < Decimal::from(0) {
+        total_neto = Decimal::from(0);
+    }
+
+    let metodo_pago_json = metodo.map(|m| {
+        let nombre = if metodo_nombres.len() > 1 {
+            format!("Mixto ({})", metodo_nombres.join(" + "))
+        } else {
+            m.nombre
+        };
+        json!({
+            "id": m.id_metodo_p,
+            "nombre": nombre,
+        })
+    });
+
     Ok(json!({
         "id": venta.id_venta,
         "id_venta": venta.id_venta,
@@ -132,6 +181,8 @@ async fn venta_resource(venta: &Venta) -> laravel::Result<Value> {
         "subtotal": venta.subtotal,
         "descuento": venta.descuento,
         "total": venta.total,
+        "total_devuelto": total_devuelto,
+        "total_neto": total_neto,
         "monto_recibido": venta.monto_recibido,
         "cambio": venta.cambio,
         "estado": venta.estado,
@@ -140,10 +191,8 @@ async fn venta_resource(venta: &Venta) -> laravel::Result<Value> {
             "id": u.id_usuario,
             "nombre": format!("{} {}", u.nombre, u.apellidos),
         })),
-        "metodo_pago": metodo.map(|m| json!({
-            "id": m.id_metodo_p,
-            "nombre": m.nombre,
-        })),
+        "metodo_pago": metodo_pago_json,
+        "pagos": pagos_json,
         "caja": caja.map(|c| json!({
             "id": c.id_caja,
             "estado": c.estado,
@@ -392,6 +441,7 @@ pub async fn store(
 
     let cliente_nombre = form.cliente_nombre.as_deref().map(str::trim).map(str::to_string);
     let monto_recibido = form.monto_recibido.clone();
+    let pagos_input = form.pagos;
     let actor_id = actor.id_usuario;
     let caja_id = caja.id_caja;
     let metodo_id = metodo.id_metodo_p;
@@ -420,6 +470,24 @@ pub async fn store(
             estado: "completada",
         })
         .await?;
+
+        if let Some(ref pagos) = pagos_input {
+            for p in pagos {
+                create!(VentaPago {
+                    id_venta: venta.id_venta,
+                    id_metodo_pago: p.id_metodo_pago,
+                    monto: p.monto.clone(),
+                })
+                .await?;
+            }
+        } else {
+            create!(VentaPago {
+                id_venta: venta.id_venta,
+                id_metodo_pago: metodo_id,
+                monto: total.clone(),
+            })
+            .await?;
+        }
 
         for (id_producto, nombre_p, cantidad, precio_unit, line_sub) in &prepared {
             let qty = *cantidad;

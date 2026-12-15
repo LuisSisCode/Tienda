@@ -4,8 +4,8 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use crate::http::handlers::admin::{
-    auth, cajas, categorias_inventario, compras, config_auditoria, dispositivos, finanzas, inventarios, metodos_pago,
-    productos, roles, usuarios, ventas,
+    auth, cajas, categorias_inventario, clientes, compras, config_auditoria, devoluciones, dispositivos, finanzas,
+    inventarios, metodos_pago, productos, roles, usuarios, ventas,
 };
 use crate::http::middleware::{PqcTokens, check_permission, ensure_active_account, require_token_ability};
 
@@ -141,24 +141,32 @@ pub fn routes(route: &mut Router) {
                             route.get("/ventas", ventas::index);
                             route.get("/ventas/{id}", ventas::show);
                             route.get("/ventas/{id}/boleta", ventas::imprimir_boleta);
+                            route.get("/clientes", clientes::index);
+                            route.get("/clientes/{id}", clientes::show);
                             route.get("/metodos-pago", metodos_pago::index);
                             route.get("/metodos-pago/{id}", metodos_pago::show);
                             route.get("/cajas", cajas::index);
                             route.get("/cajas/activa", cajas::activa);
                             route.get("/cajas/{id}/resumen", cajas::resumen);
+                            route.get("/devoluciones", devoluciones::index);
+                            route.get("/devoluciones/{id}", devoluciones::show);
                         });
 
                     route
                         .middleware(check_permission("Ventas".into(), "puede_crear".into()))
                         .group(|route| {
                             route.post("/ventas", ventas::store);
+                            route.post("/clientes", clientes::store);
                             route.post("/metodos-pago", metodos_pago::store);
                             route.post("/cajas/abrir", cajas::abrir);
+                            route.post("/cajas/movimientos", cajas::registrar_movimiento);
                         });
 
                     route
                         .middleware(check_permission("Ventas".into(), "puede_editar".into()))
                         .group(|route| {
+                            route.put("/clientes/{id}", clientes::update_cliente);
+                            route.patch("/clientes/{id}/activar", clientes::activar);
                             route.put("/metodos-pago/{id}", metodos_pago::update_metodo);
                             route.patch("/metodos-pago/{id}/activar", metodos_pago::activar);
                             route.post("/cajas/cerrar", cajas::cerrar);
@@ -167,6 +175,7 @@ pub fn routes(route: &mut Router) {
                     route
                         .middleware(check_permission("Ventas".into(), "puede_eliminar".into()))
                         .group(|route| {
+                            route.delete("/clientes/{id}", clientes::destroy);
                             route.delete("/metodos-pago/{id}", metodos_pago::destroy);
                         });
 
@@ -175,6 +184,7 @@ pub fn routes(route: &mut Router) {
                         .group(|route| {
                             route.post("/ventas/{id}/revert", ventas::revert);
                             route.delete("/ventas/{id}", ventas::destroy);
+                            route.post("/ventas/{id}/devolucion", devoluciones::store);
                         });
 
                     route

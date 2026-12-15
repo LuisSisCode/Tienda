@@ -13,4 +13,6 @@ pub use usuario::{
     AuditoriaSeguridad, DispositivoConfiable, HistorialPassword, PersonalAccessToken, PqcSigningKey, Usuario,
     UsuarioRol,
 };
-pub use ventas_caja::{Caja, DetalleVenta, MetodoPago, Venta};
+pub use ventas_caja::{
+    Caja, Cliente, DetalleDevolucion, DetalleVenta, Devolucion, MetodoPago, MovimientoCaja, Venta, VentaPago,
+};
