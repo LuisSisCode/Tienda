@@ -7,7 +7,7 @@ use laravel::time::Timestamp;
 use serde_json::json;
 
 use crate::http::handlers::admin::responses::json_error;
-use crate::models::{Auditoria, Caja, MovimientoCaja, Usuario, Venta};
+use crate::models::{Auditoria, Caja, MetodoPago, MovimientoCaja, Usuario, Venta, VentaPago};
 use crate::services::pdf::render_lines_pdf;
 
 #[laravel::input]
@@ -61,11 +61,180 @@ pub async fn index() -> laravel::Result<Json<serde_json::Value>> {
     Ok(Json(json!({ "data": cajas })))
 }
 
+async fn build_caja_activa_payload(caja: &Caja) -> laravel::Result<serde_json::Value> {
+    let ventas = Venta::query()
+        .filter(Venta::id_caja.eq(caja.id_caja) & Venta::estado.eq("completada"))
+        .get()
+        .await?;
+    let metodos = MetodoPago::all().await?;
+
+    let mut total_ventas = Decimal::from(0);
+    let mut ventas_efectivo = Decimal::from(0);
+    let mut ventas_transferencia = Decimal::from(0);
+    let mut ventas_tarjeta = Decimal::from(0);
+    let mut ventas_otros = Decimal::from(0);
+    let mut cant_efectivo = 0usize;
+    let mut cant_digital = 0usize;
+
+    let venta_ids: Vec<i64> = ventas.iter().map(|v| v.id_venta).collect();
+    let pagos = if venta_ids.is_empty() {
+        Vec::new()
+    } else {
+        VentaPago::query()
+            .filter(VentaPago::id_venta.is_in(venta_ids))
+            .get()
+            .await?
+    };
+
+    for v in &ventas {
+        total_ventas += v.total.clone();
+        let vp_list: Vec<&VentaPago> = pagos.iter().filter(|p| p.id_venta == v.id_venta).collect();
+        if vp_list.is_empty() {
+            let m_name = metodos
+                .iter()
+                .find(|m| m.id_metodo_p == v.id_metodo_pago)
+                .map(|m| m.nombre.to_lowercase())
+                .unwrap_or_default();
+            if m_name.contains("efectivo") {
+                ventas_efectivo += v.total.clone();
+                cant_efectivo += 1;
+            } else {
+                cant_digital += 1;
+                if m_name.contains("tarjeta") {
+                    ventas_tarjeta += v.total.clone();
+                } else if m_name.contains("qr") || m_name.contains("transfer") {
+                    ventas_transferencia += v.total.clone();
+                } else {
+                    ventas_otros += v.total.clone();
+                }
+            }
+        } else {
+            let mut has_cash = false;
+            let mut has_dig = false;
+            for vp in vp_list {
+                let m_name = metodos
+                    .iter()
+                    .find(|m| m.id_metodo_p == vp.id_metodo_pago)
+                    .map(|m| m.nombre.to_lowercase())
+                    .unwrap_or_default();
+                if m_name.contains("efectivo") {
+                    ventas_efectivo += vp.monto.clone();
+                    has_cash = true;
+                } else {
+                    has_dig = true;
+                    if m_name.contains("tarjeta") {
+                        ventas_tarjeta += vp.monto.clone();
+                    } else if m_name.contains("qr") || m_name.contains("transfer") {
+                        ventas_transferencia += vp.monto.clone();
+                    } else {
+                        ventas_otros += vp.monto.clone();
+                    }
+                }
+            }
+            if has_cash {
+                cant_efectivo += 1;
+            }
+            if has_dig {
+                cant_digital += 1;
+            }
+        }
+    }
+
+    let (movimientos, ingresos_caja, egresos_caja) = calc_movimientos_caja(caja.id_caja).await?;
+    let entradas_list: Vec<serde_json::Value> = movimientos
+        .iter()
+        .filter(|m| m.tipo == "ingreso")
+        .map(|m| {
+            json!({
+                "id": m.id_movimiento_caja,
+                "monto": m.monto,
+                "descripcion": m.descripcion,
+                "fecha": m.fecha.to_string(),
+            })
+        })
+        .collect();
+    let salidas_list: Vec<serde_json::Value> = movimientos
+        .iter()
+        .filter(|m| m.tipo == "egreso")
+        .map(|m| {
+            json!({
+                "id": m.id_movimiento_caja,
+                "monto": m.monto,
+                "descripcion": m.descripcion,
+                "fecha": m.fecha.to_string(),
+            })
+        })
+        .collect();
+
+    let monto_esperado_efectivo =
+        caja.monto_apertura.clone() + ventas_efectivo.clone() + ingresos_caja.clone() - egresos_caja.clone();
+    let total_general_turno =
+        caja.monto_apertura.clone() + total_ventas.clone() + ingresos_caja.clone() - egresos_caja.clone();
+
+    let usuario_ap = Usuario::find(caja.id_usuario_apertura).await?;
+    let usuario_ci = match caja.id_usuario_cierre {
+        Some(id) => Usuario::find(id).await?,
+        None => None,
+    };
+
+    Ok(json!({
+        "activa": caja.estado == "abierta",
+        "caja": {
+            "id_caja": caja.id_caja,
+            "monto_apertura": caja.monto_apertura,
+            "monto_cierre": caja.monto_cierre,
+            "fecha_apertura": caja.fecha_apertura.to_string(),
+            "fecha_cierre": caja.fecha_cierre.map(|t| t.to_string()),
+            "estado": caja.estado,
+            "observaciones": caja.observaciones,
+            "usuario_apertura": usuario_ap.map(|u| json!({
+                "id": u.id_usuario,
+                "nombre": format!("{} {}", u.nombre, u.apellidos),
+            })),
+            "usuario_cierre": usuario_ci.map(|u| json!({
+                "id": u.id_usuario,
+                "nombre": format!("{} {}", u.nombre, u.apellidos),
+            })),
+        },
+        "resumen": {
+            "monto_apertura": caja.monto_apertura,
+            "ventas_total": total_ventas,
+            "ventas_efectivo": ventas_efectivo,
+            "ventas_transferencia": ventas_transferencia,
+            "ventas_tarjeta": ventas_tarjeta,
+            "ventas_otros": ventas_otros,
+            "cantidad_ventas": ventas.len(),
+            "cantidad_ventas_efectivo": cant_efectivo,
+            "cantidad_ventas_digital": cant_digital,
+            "entradas_manuales": ingresos_caja,
+            "salidas_manuales": egresos_caja,
+            "entradas_efectivo": ingresos_caja,
+            "salidas_efectivo": egresos_caja,
+            "monto_esperado_efectivo": monto_esperado_efectivo,
+            "total_general_turno": total_general_turno,
+        },
+        "movimientos": {
+            "entradas": entradas_list,
+            "salidas": salidas_list,
+        },
+    }))
+}
+
 pub async fn activa() -> laravel::Result<Json<serde_json::Value>> {
-    let caja = Caja::first_where(Caja::estado.eq("abierta")).await?;
+    let Some(caja) = Caja::first_where(Caja::estado.eq("abierta")).await? else {
+        return Ok(Json(json!({
+            "success": true,
+            "data": {
+                "activa": false,
+                "caja": null,
+            },
+            "message": "No hay ninguna caja abierta en este momento.",
+        })));
+    };
+
     Ok(Json(json!({
         "success": true,
-        "data": caja,
+        "data": build_caja_activa_payload(&caja).await?,
     })))
 }
 
