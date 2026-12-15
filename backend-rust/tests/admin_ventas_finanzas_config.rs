@@ -1,4 +1,4 @@
-use app::models::{CategoriaFinanciero, MetodoPago, Usuario, UsuarioRol};
+use app::models::{CategoriaFinanciero, MetodoPago, Modulo, PermisoRolModulo, Rol, Usuario, UsuarioRol};
 use app::seeders::seed_rbac_defaults;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -114,21 +114,32 @@ async fn caja_venta_revert_finanzas_and_config_work_end_to_end(app: Application)
     caja_res.assert_created();
     let id_caja = caja_res.json()["data"]["id_caja"].as_i64().unwrap();
 
-    // Create venta (2 * 150 - 20 = 280)
+    // Create venta using PHP-compatible fields (detalles, cliente_nombre, monto_recibido)
     let venta_res = app
         .post("/api/admin/ventas")
         .header("authorization", format!("Bearer {token}"))
         .json(json!({
             "id_metodo_pago": id_metodo,
-            "razon_social": "Cliente Final",
+            "cliente_nombre": "Cliente Final",
             "descuento": "20.00",
-            "items": [{ "id_producto": id_prod, "cantidad": 2 }]
+            "monto_recibido": "300.00",
+            "detalles": [{ "id_producto": id_prod, "cantidad": 2 }]
         }))
         .await;
     venta_res.assert_created();
     let venta_body = venta_res.json();
-    let id_venta = venta_body["data"]["venta"]["id_venta"].as_i64().unwrap();
-    assert_eq!(venta_body["data"]["venta"]["total"], "280.00");
+    let id_venta = venta_body["data"]["id"].as_i64().unwrap();
+    assert_eq!(venta_body["data"]["total"], "280.00");
+    assert_eq!(venta_body["data"]["cambio"], "20.00");
+    assert_eq!(venta_body["data"]["detalles"].as_array().unwrap().len(), 1);
+
+    let boleta = app
+        .get(format!("/api/admin/ventas/{id_venta}/boleta"))
+        .header("authorization", format!("Bearer {token}"))
+        .await;
+    boleta.assert_ok();
+    assert_eq!(boleta.json()["tipo"], "venta");
+    assert_eq!(boleta.json()["cambio"], "20.00");
 
     // Check stock decremented (10 -> 8)
     let prod_after = app
@@ -187,6 +198,74 @@ async fn caja_venta_revert_finanzas_and_config_work_end_to_end(app: Application)
         .await;
     aud.assert_ok();
     assert!(!aud.json()["data"].as_array().unwrap().is_empty());
+
+    // Regression 1: Duplicate product in detalles is rejected (422)
+    app.post("/api/admin/cajas/abrir")
+        .header("authorization", format!("Bearer {token}"))
+        .json(json!({ "monto_apertura": "50.00" }))
+        .await
+        .assert_created();
+
+    app.post("/api/admin/ventas")
+        .header("authorization", format!("Bearer {token}"))
+        .json(json!({
+            "id_metodo_pago": id_metodo,
+            "detalles": [
+                { "id_producto": id_prod, "cantidad": 6 },
+                { "id_producto": id_prod, "cantidad": 6 }
+            ]
+        }))
+        .await
+        .assert_unprocessable();
+
+    // Regression 2: Non-admin cashier cannot view another user's venta/boleta (IDOR 403)
+    let cajero_rol = create!(Rol {
+        nombre: "CajeroVentas",
+        descripcion: Some("Solo sus ventas".to_string()),
+    })
+    .await?;
+    let ventas_mod = Modulo::first_where(Modulo::nombre.eq("Ventas")).await?.unwrap();
+    create!(PermisoRolModulo {
+        id_rol: cajero_rol.id_rol,
+        id_modulo: ventas_mod.id_modulo,
+        puede_ver: true,
+    })
+    .await?;
+
+    let cajero = create!(Usuario {
+        nombre: "Otro",
+        apellidos: "Cajero",
+        correo: "otro-cajero@tienda.local",
+        contrasena: "CajeroPassword123!",
+        estado: "activo",
+        password_changed: true,
+    })
+    .await?;
+    create!(UsuarioRol {
+        id_usuario: cajero.id_usuario,
+        id_rol: cajero_rol.id_rol,
+    })
+    .await?;
+
+    let cajero_login = app
+        .post("/api/admin/auth/login")
+        .json(json!({
+            "correo": "otro-cajero@tienda.local",
+            "contrasena": "CajeroPassword123!",
+        }))
+        .await
+        .json();
+    let cajero_token = cajero_login["token"].as_str().unwrap().to_string();
+
+    app.get(format!("/api/admin/ventas/{id_venta}"))
+        .header("authorization", format!("Bearer {cajero_token}"))
+        .await
+        .assert_forbidden();
+
+    app.get(format!("/api/admin/ventas/{id_venta}/boleta"))
+        .header("authorization", format!("Bearer {cajero_token}"))
+        .await
+        .assert_forbidden();
 
     Ok(())
 }

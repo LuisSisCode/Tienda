@@ -140,6 +140,7 @@ pub fn routes(route: &mut Router) {
                         .group(|route| {
                             route.get("/ventas", ventas::index);
                             route.get("/ventas/{id}", ventas::show);
+                            route.get("/ventas/{id}/boleta", ventas::imprimir_boleta);
                             route.get("/metodos-pago", metodos_pago::index);
                             route.get("/metodos-pago/{id}", metodos_pago::show);
                             route.get("/cajas", cajas::index);
@@ -173,6 +174,7 @@ pub fn routes(route: &mut Router) {
                         .middleware(check_permission("Ventas".into(), "puede_revertir".into()))
                         .group(|route| {
                             route.post("/ventas/{id}/revert", ventas::revert);
+                            route.delete("/ventas/{id}", ventas::destroy);
                         });
 
                     route

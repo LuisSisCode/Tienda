@@ -44,6 +44,8 @@ pub struct Venta {
     #[default]
     pub descuento: Decimal,
     pub total: Decimal,
+    pub monto_recibido: Option<Decimal>,
+    pub cambio: Option<Decimal>,
     #[default]
     pub estado: String,
     #[default]
