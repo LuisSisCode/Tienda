@@ -5,7 +5,8 @@ use serde_json::json;
 
 use crate::http::handlers::admin::{
     auth, backup, cajas, categorias_inventario, clientes, compras, config_auditoria, devoluciones, dispositivos,
-    finanzas, hardware, inventarios, metodos_pago, notificaciones, productos, reportes, roles, usuarios, ventas,
+    finanzas, hardware, inventarios, metodos_pago, notificaciones, productos, reportes, roles, tareas, usuarios,
+    ventas,
 };
 use crate::http::handlers::internal;
 use crate::http::middleware::{
@@ -255,6 +256,11 @@ pub fn routes(route: &mut Router) {
                                     route.get("/reportes/v2/ventas", reportes::reporte_ventas);
                                     route.get("/reportes/v2/financiero", reportes::reporte_financiero);
                                     route.get("/reportes/v2/productos", reportes::reporte_productos);
+
+                                    route.post("/tareas", tareas::store);
+                                    route.get("/tareas/{task_id}", tareas::show);
+                                    route.post("/tareas/{task_id}/procesar", tareas::procesar);
+                                    route.get("/tareas/{task_id}/descargar", tareas::descargar);
                                 });
 
                             route

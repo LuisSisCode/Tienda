@@ -180,6 +180,27 @@ paths:
       responses:
         "200":
           description: Respaldo restaurado
+  /admin/tareas:
+    post:
+      tags: [TareasAsync]
+      summary: Encolar tarea pesada (reporte PDF/CSV o respaldo) con idempotencia
+      responses:
+        "202":
+          description: Tarea aceptada en estado pendiente
+  /admin/tareas/{task_id}:
+    get:
+      tags: [TareasAsync]
+      summary: Consultar estado de tarea asíncrona (pendiente, procesando, completado, fallido)
+      responses:
+        "200":
+          description: Estado y resultado de la tarea
+  /admin/tareas/{task_id}/descargar:
+    get:
+      tags: [TareasAsync]
+      summary: Descargar archivo generado por tarea completada
+      responses:
+        "200":
+          description: Archivo binario (PDF, CSV o JSON)
   /internal/reportes-data/general:
     get:
       tags: [Internal]

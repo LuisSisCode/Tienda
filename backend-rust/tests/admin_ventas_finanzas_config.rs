@@ -476,5 +476,51 @@ async fn caja_venta_revert_finanzas_and_config_work_end_to_end(app: Application)
     // Internal endpoint without key returns 503
     app.get("/api/internal/reportes-data/general").await.assert_status(503);
 
+    // Async task delegation (202 Accepted + idempotency + processing + PDF download)
+    let idemp_key = format!("rep-ventas-{}", laravel::now());
+    let task_res = app
+        .post("/api/admin/tareas")
+        .header("authorization", format!("Bearer {token}"))
+        .json(json!({
+            "tipo": "reporte_ventas_pdf",
+            "version": 1,
+            "idempotency_key": idemp_key,
+            "payload": { "periodo": "mes" }
+        }))
+        .await;
+    task_res.assert_status(202);
+    let task_id = task_res.json()["task_id"].as_str().unwrap().to_string();
+
+    // Idempotent replay returns the exact same task_id
+    let replay_res = app
+        .post("/api/admin/tareas")
+        .header("authorization", format!("Bearer {token}"))
+        .json(json!({
+            "tipo": "reporte_ventas_pdf",
+            "version": 1,
+            "idempotency_key": idemp_key,
+            "payload": { "periodo": "mes" }
+        }))
+        .await;
+    replay_res.assert_status(202);
+    assert_eq!(replay_res.json()["task_id"], task_id);
+    assert_eq!(replay_res.json()["idempotent_replay"], true);
+
+    // Ensure processed synchronously/deterministically and downloadable as PDF
+    let proc_res = app
+        .post(format!("/api/admin/tareas/{task_id}/procesar"))
+        .header("authorization", format!("Bearer {token}"))
+        .await;
+    proc_res.assert_ok();
+    assert_eq!(proc_res.json()["data"]["estado"], "completado");
+
+    let dl_res = app
+        .get(format!("/api/admin/tareas/{task_id}/descargar"))
+        .header("authorization", format!("Bearer {token}"))
+        .await;
+    dl_res.assert_ok();
+    assert_eq!(dl_res.header("content-type"), Some("application/pdf"));
+    assert!(dl_res.text().starts_with("%PDF-1.4"));
+
     Ok(())
 }

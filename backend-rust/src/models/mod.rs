@@ -5,7 +5,9 @@ mod user;
 mod usuario;
 mod ventas_caja;
 
-pub use finanzas_config::{Auditoria, CategoriaFinanciero, Configuracion, MovimientoFinanciero, Notificacion};
+pub use finanzas_config::{
+    AsyncTask, Auditoria, CategoriaFinanciero, Configuracion, MovimientoFinanciero, Notificacion,
+};
 pub use inventario::{CategoriaInventario, Compra, DetalleCompra, Inventario, Producto};
 pub use rol::{Modulo, PermisoRolModulo, Rol};
 pub use user::{User, UserFactory};

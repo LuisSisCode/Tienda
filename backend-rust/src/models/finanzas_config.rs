@@ -70,3 +70,28 @@ pub struct Notificacion {
     #[default]
     pub creado_en: Timestamp,
 }
+
+#[model(table = "async_tasks")]
+pub struct AsyncTask {
+    #[key]
+    pub task_id: String,
+    pub idempotency_key: Option<String>,
+    pub tipo: String,
+    #[default]
+    pub version: i32,
+    #[default]
+    pub estado: String,
+    pub payload: serde_json::Value,
+    pub resultado: Option<serde_json::Value>,
+    pub archivo_path: Option<String>,
+    pub error: Option<String>,
+    #[default]
+    pub intentos: i32,
+    #[default]
+    pub max_intentos: i32,
+    pub id_usuario: i64,
+    #[default]
+    pub creado_en: Timestamp,
+    #[default]
+    pub actualizado_en: Timestamp,
+}

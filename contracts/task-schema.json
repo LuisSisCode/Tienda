@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TiendaAsyncTask",
+  "type": "object",
+  "required": ["task_id", "tipo", "version", "estado", "payload"],
+  "properties": {
+    "task_id": {
+      "type": "string",
+      "pattern": "^tsk_[a-f0-9]{32}$"
+    },
+    "idempotency_key": {
+      "type": ["string", "null"],
+      "maxLength": 120
+    },
+    "tipo": {
+      "type": "string",
+      "enum": [
+        "reporte_ventas_pdf",
+        "reporte_ventas_csv",
+        "reporte_financiero_pdf",
+        "backup_database"
+      ]
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1
+    },
+    "estado": {
+      "type": "string",
+      "enum": ["pendiente", "procesando", "completado", "fallido"]
+    },
+    "payload": {
+      "type": "object",
+      "properties": {
+        "fecha_inicio": { "type": "string" },
+        "fecha_fin": { "type": "string" },
+        "periodo": {
+          "type": "string",
+          "enum": ["hoy", "semana", "mes", "trimestre", "anio"]
+        }
+      }
+    },
+    "intentos": { "type": "integer", "minimum": 0 },
+    "max_intentos": { "type": "integer", "minimum": 1, "default": 3 }
+  }
+}

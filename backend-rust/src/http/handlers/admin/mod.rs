@@ -17,5 +17,6 @@ pub mod reportes;
 pub mod resources;
 pub mod responses;
 pub mod roles;
+pub mod tareas;
 pub mod usuarios;
 pub mod ventas;

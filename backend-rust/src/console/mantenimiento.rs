@@ -84,3 +84,11 @@ async fn backup_database(console: &mut Console) {
         Err(e) => console.error(format!("Error serializando respaldo: {e}")),
     }
 }
+
+#[command("app:recover-tasks")]
+async fn recover_tasks(console: &mut Console) {
+    match crate::services::task_queue::recover_pending_tasks().await {
+        Ok(n) => console.info(format!("Tareas pendientes recuperadas y procesadas: {n}.")),
+        Err(e) => console.error(format!("Error recuperando tareas pendientes: {e}")),
+    }
+}
