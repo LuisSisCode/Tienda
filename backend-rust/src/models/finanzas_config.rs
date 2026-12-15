@@ -50,3 +50,18 @@ pub struct Auditoria {
     #[default]
     pub fecha: Timestamp,
 }
+
+#[model(table = "notificaciones")]
+pub struct Notificacion {
+    #[key]
+    pub id_notificacion: i64,
+    pub id_usuario: Option<i64>,
+    #[default]
+    pub tipo: String,
+    pub titulo: String,
+    pub mensaje: String,
+    #[default]
+    pub leida: bool,
+    #[default]
+    pub creado_en: Timestamp,
+}

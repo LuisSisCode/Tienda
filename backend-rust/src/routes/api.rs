@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::http::handlers::admin::{
     auth, cajas, categorias_inventario, clientes, compras, config_auditoria, devoluciones, dispositivos, finanzas,
-    inventarios, metodos_pago, productos, roles, usuarios, ventas,
+    inventarios, metodos_pago, notificaciones, productos, reportes, roles, usuarios, ventas,
 };
 use crate::http::middleware::{PqcTokens, check_permission, ensure_active_account, require_token_ability};
 
@@ -38,6 +38,19 @@ pub fn routes(route: &mut Router) {
 
                     route.get("/perfil/dispositivos-confiables", dispositivos::index);
                     route.delete("/perfil/dispositivos-confiables/{id}", dispositivos::destroy);
+
+                    route.get("/notificaciones", notificaciones::index);
+                    route.post("/notificaciones", notificaciones::store);
+                    route.put(
+                        "/notificaciones/marcar-todas-leidas",
+                        notificaciones::marcar_todas_leidas,
+                    );
+                    route.put("/notificaciones/{id}/leida", notificaciones::marcar_leida);
+                    route.delete("/notificaciones/{id}", notificaciones::destroy);
+
+                    route.get("/reportes/dashboard", reportes::dashboard);
+                    route.get("/reportes/resumen-general", reportes::resumen_general);
+                    route.get("/reportes/tendencias", reportes::tendencias);
 
                     route
                         .middleware(check_permission("Usuarios".into(), "puede_ver".into()))
@@ -194,6 +207,25 @@ pub fn routes(route: &mut Router) {
                             route.get("/finanzas/balance", finanzas::balance);
                             route.get("/categorias-financieras", finanzas::categorias_index);
                             route.get("/categorias-financieras/{id}", finanzas::categorias_show);
+
+                            route.get("/reportes/libro-caja", reportes::libro_caja);
+                            route.get("/reportes/resumen-financiero", reportes::reporte_financiero);
+                            route.get("/reportes/desempeno-ventas", reportes::desempeno_ventas);
+                            route.get("/reportes/ventas", reportes::reporte_ventas);
+                            route.get("/reportes/categorias", reportes::reporte_categorias);
+                            route.get("/reportes/productos", reportes::reporte_productos);
+                            route.get("/reportes/inventario", reportes::reporte_inventario);
+                            route.get("/reportes/clientes", reportes::reporte_clientes);
+                            route.get("/reportes/financiero", reportes::reporte_financiero);
+                            route.get("/reportes/caja", reportes::libro_caja);
+                            route.get("/reportes/usuarios", reportes::reporte_usuarios);
+                            route.get("/reportes/rentabilidad", reportes::rentabilidad);
+                            route.get("/reportes/auditoria", reportes::reporte_auditoria);
+
+                            route.get("/reportes/v2/resumen", reportes::resumen_general);
+                            route.get("/reportes/v2/ventas", reportes::reporte_ventas);
+                            route.get("/reportes/v2/financiero", reportes::reporte_financiero);
+                            route.get("/reportes/v2/productos", reportes::reporte_productos);
                         });
 
                     route
@@ -220,6 +252,7 @@ pub fn routes(route: &mut Router) {
                         .group(|route| {
                             route.get("/modulos", config_auditoria::modulos_index);
                             route.get("/auditorias", config_auditoria::auditoria_index);
+                            route.get("/auditorias-seguridad", config_auditoria::auditoria_seguridad_index);
                             route.get("/auditorias/{id}", config_auditoria::auditoria_show);
                             route.get("/configuraciones", config_auditoria::config_index);
                         });

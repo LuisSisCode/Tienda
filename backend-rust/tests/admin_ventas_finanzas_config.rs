@@ -368,5 +368,51 @@ async fn caja_venta_revert_finanzas_and_config_work_end_to_end(app: Application)
     assert_eq!(venta_after_dev.json()["data"]["total_devuelto"], "150.00");
     assert_eq!(venta_after_dev.json()["data"]["total_neto"], "300.00");
 
+    // Notificaciones
+    let notif = app
+        .post("/api/admin/notificaciones")
+        .header("authorization", format!("Bearer {token}"))
+        .json(json!({
+            "tipo": "alerta",
+            "titulo": "Stock bajo",
+            "mensaje": "Revisar fajas",
+        }))
+        .await;
+    notif.assert_created();
+    let id_notif = notif.json()["data"]["id_notificacion"].as_i64().unwrap();
+
+    app.put(format!("/api/admin/notificaciones/{id_notif}/leida"))
+        .header("authorization", format!("Bearer {token}"))
+        .await
+        .assert_ok();
+
+    let notifs_list = app
+        .get("/api/admin/notificaciones")
+        .header("authorization", format!("Bearer {token}"))
+        .await;
+    notifs_list.assert_ok();
+    assert_eq!(notifs_list.json()["no_leidas"], 0);
+
+    // Reportes & auditorias-seguridad
+    app.get("/api/admin/reportes/dashboard")
+        .header("authorization", format!("Bearer {token}"))
+        .await
+        .assert_ok();
+
+    app.get("/api/admin/reportes/v2/ventas")
+        .header("authorization", format!("Bearer {token}"))
+        .await
+        .assert_ok();
+
+    app.get("/api/admin/reportes/rentabilidad")
+        .header("authorization", format!("Bearer {token}"))
+        .await
+        .assert_ok();
+
+    app.get("/api/admin/auditorias-seguridad")
+        .header("authorization", format!("Bearer {token}"))
+        .await
+        .assert_ok();
+
     Ok(())
 }

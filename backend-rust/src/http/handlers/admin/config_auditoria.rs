@@ -4,7 +4,7 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde_json::json;
 
-use crate::models::{Auditoria, Configuracion, Modulo, Usuario};
+use crate::models::{Auditoria, AuditoriaSeguridad, Configuracion, Modulo, Usuario};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -121,6 +121,15 @@ pub async fn auditoria_index(Query(filters): Query<AuditoriaFilters>) -> laravel
     }
 
     let items = query.limit(100).get().await?;
+    Ok(Json(json!({ "data": items })))
+}
+
+pub async fn auditoria_seguridad_index() -> laravel::Result<Json<serde_json::Value>> {
+    let items = AuditoriaSeguridad::query()
+        .order_by(AuditoriaSeguridad::id_auditoria.desc())
+        .limit(100)
+        .get()
+        .await?;
     Ok(Json(json!({ "data": items })))
 }
 
