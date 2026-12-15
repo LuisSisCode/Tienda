@@ -190,5 +190,30 @@ async fn inventario_productos_and_compras_update_stock_end_to_end(app: Applicati
         .await;
     assert_eq!(prod_reverted.json()["data"]["stock_actual"], 5);
 
+    // Regression: negative precio_compra is rejected (422)
+    app.post("/api/admin/productos")
+        .header("authorization", format!("Bearer {token}"))
+        .json(json!({
+            "id_categoria": id_cat,
+            "nombre_p": "Producto Inválido",
+            "precio_compra": "-10.00",
+            "precio_venta_base": "100.00",
+        }))
+        .await
+        .assert_unprocessable();
+
+    // Regression: duplicate id_producto in compra is rejected (422)
+    app.post("/api/admin/compras")
+        .header("authorization", format!("Bearer {token}"))
+        .json(json!({
+            "fuente_fondos": "externo",
+            "items": [
+                { "id_producto": id_prod, "cantidad": 2, "precio_unitario": "100.00" },
+                { "id_producto": id_prod, "cantidad": 3, "precio_unitario": "100.00" }
+            ]
+        }))
+        .await
+        .assert_unprocessable();
+
     Ok(())
 }

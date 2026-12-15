@@ -1,4 +1,7 @@
+use std::collections::HashSet;
+
 use laravel::auth::Authenticated;
+use laravel::db;
 use laravel::http::StatusCode;
 use laravel::model::{create, update};
 use laravel::numeric::Decimal;
@@ -6,7 +9,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::json;
 
-use crate::models::{Compra, DetalleCompra, Producto, Usuario};
+use crate::models::{Auditoria, Compra, DetalleCompra, Producto, Usuario};
 
 #[laravel::query]
 pub struct CompraFilters {
@@ -103,14 +106,25 @@ pub async fn store(
         ));
     }
 
+    let mut seen_products = HashSet::with_capacity(form.items.len());
+    for item in &form.items {
+        if !seen_products.insert(item.id_producto) {
+            return Ok(json_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "No repitas el mismo producto en los ítems de compra.",
+            ));
+        }
+    }
+
     let fuente = form
         .fuente_fondos
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("externo");
+        .unwrap_or("externo")
+        .to_string();
 
-    if !matches!(fuente, "externo" | "caja") {
+    if !matches!(fuente.as_str(), "externo" | "caja") {
         return Ok(json_error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "La fuente de fondos debe ser 'externo' o 'caja'.",
@@ -118,7 +132,7 @@ pub async fn store(
     }
 
     let mut total = Decimal::from(0);
-    let mut productos_cache = Vec::with_capacity(form.items.len());
+    let mut prepared = Vec::with_capacity(form.items.len());
     for item in &form.items {
         if item.precio_unitario <= Decimal::from(0) {
             return Ok(json_error(
@@ -132,42 +146,74 @@ pub async fn store(
                 &format!("El producto #{} no existe.", item.id_producto),
             ));
         };
+        if !producto.activo {
+            return Ok(json_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &format!("El producto '{}' está inactivo.", producto.nombre_p),
+            ));
+        }
         let qty = Decimal::from(item.cantidad);
         let subtotal = item.precio_unitario.clone() * qty;
         total += subtotal.clone();
-        productos_cache.push((producto, item.cantidad, item.precio_unitario.clone(), subtotal));
+        prepared.push((
+            producto.id_producto,
+            item.cantidad,
+            item.precio_unitario.clone(),
+            subtotal,
+        ));
     }
 
-    let compra = create!(Compra {
-        id_usuario: actor.id_usuario,
-        total: total,
-        fuente_fondos: fuente,
-        estado: "registrada",
+    let actor_id = actor.id_usuario;
+    let (compra, detalles) = db::transaction(async |tx| {
+        let compra = create!(Compra {
+            id_usuario: actor_id,
+            total: total.clone(),
+            fuente_fondos: fuente.as_str(),
+            estado: "registrada",
+        })
+        .await?;
+
+        let mut detalles = Vec::with_capacity(prepared.len());
+        for (id_producto, cantidad, precio_unitario, subtotal) in &prepared {
+            let pid = *id_producto;
+            let qty = *cantidad;
+            let pu = precio_unitario.clone();
+            let detalle = create!(DetalleCompra {
+                id_compra: compra.id_compra,
+                id_producto: pid,
+                cantidad: qty,
+                precio_unitario: pu.clone(),
+                subtotal: subtotal.clone(),
+            })
+            .await?;
+            detalles.push(detalle);
+
+            db::query!(
+                tx,
+                "UPDATE productos
+                 SET stock_actual = stock_actual + {qty},
+                     precio_compra = {pu},
+                     actualizado_por = {actor_id},
+                     actualizado_en = NOW()
+                 WHERE id_producto = {pid}"
+            )
+            .update()
+            .await?;
+        }
+
+        create!(Auditoria {
+            id_usuario: Some(actor_id),
+            tabla_afectada: "compras",
+            id_registro: compra.id_compra,
+            accion: "COMPRA_CREADA",
+            datos_antes: None,
+            datos_despues: Some(json!({ "total": compra.total, "fuente_fondos": compra.fuente_fondos })),
+        })
+        .await?;
+
+        Ok((compra, detalles))
     })
     .await?;
-
-    let now: Timestamp = laravel::now().into();
-    let mut detalles = Vec::with_capacity(productos_cache.len());
-    for (mut producto, cantidad, precio_unitario, subtotal) in productos_cache {
-        let detalle = create!(DetalleCompra {
-            id_compra: compra.id_compra,
-            id_producto: producto.id_producto,
-            cantidad: cantidad,
-            precio_unitario: precio_unitario.clone(),
-            subtotal: subtotal,
-        })
-        .await?;
-        detalles.push(detalle);
-
-        let nuevo_stock = producto.stock_actual.saturating_add(cantidad);
-        update!(producto {
-            stock_actual: nuevo_stock,
-            precio_compra: Some(precio_unitario),
-            actualizado_por: Some(actor.id_usuario),
-            actualizado_en: now,
-        })
-        .await?;
-    }
 
     Ok(Response::new((
         StatusCode::CREATED,
@@ -231,7 +277,7 @@ pub async fn destroy(
     Params(id): Params<i64>,
     Valid(form): Valid<AnularCompraInput>,
 ) -> laravel::Result<Response> {
-    let Some(mut compra) = Compra::find(id).await? else {
+    let Some(compra) = Compra::find(id).await? else {
         return Ok(json_error(StatusCode::NOT_FOUND, "Compra no encontrada."));
     };
 
@@ -242,51 +288,69 @@ pub async fn destroy(
         ));
     }
 
-    let detalles = DetalleCompra::query()
-        .filter(DetalleCompra::id_compra.eq(id))
-        .get()
-        .await?;
+    let actor_id = actor.id_usuario;
+    let motivo = form.motivo_anulacion.as_deref().map(str::trim).map(str::to_string);
 
-    let mut productos_a_revertir = Vec::with_capacity(detalles.len());
-    for det in &detalles {
-        let Some(producto) = Producto::find(det.id_producto).await? else {
-            return Ok(json_error(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Producto asociado no encontrado.",
-            ));
-        };
-        if producto.stock_actual < det.cantidad {
-            return Ok(json_error(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                &format!("Stock insuficiente en '{}' para revertir la compra.", producto.nombre_p),
-            ));
+    let annul_result: laravel::Result<Result<Compra, String>> = db::transaction(async |tx| {
+        let detalles = DetalleCompra::query()
+            .filter(DetalleCompra::id_compra.eq(id))
+            .get()
+            .await?;
+
+        for det in &detalles {
+            let pid = det.id_producto;
+            let qty = det.cantidad;
+            let updated = db::query!(
+                tx,
+                "UPDATE productos
+                 SET stock_actual = stock_actual - {qty},
+                     actualizado_por = {actor_id},
+                     actualizado_en = NOW()
+                 WHERE id_producto = {pid} AND stock_actual >= {qty}"
+            )
+            .update()
+            .await?;
+
+            if updated == 0 {
+                return Ok(Err(
+                    "Stock insuficiente en un producto para revertir la compra.".to_string()
+                ));
+            }
         }
-        productos_a_revertir.push((producto, det.cantidad));
-    }
 
-    let now: Timestamp = laravel::now().into();
-    for (mut producto, cantidad) in productos_a_revertir {
-        let nuevo_stock = producto.stock_actual - cantidad;
-        update!(producto {
-            stock_actual: nuevo_stock,
-            actualizado_por: Some(actor.id_usuario),
+        let now: Timestamp = laravel::now().into();
+        let mut c = compra.clone();
+        update!(c {
+            estado: "anulada",
+            anulada_por: Some(actor_id),
+            anulada_en: Some(now),
+            motivo_anulacion: motivo.clone(),
             actualizado_en: now,
         })
         .await?;
-    }
 
-    update!(compra {
-        estado: "anulada",
-        anulada_por: Some(actor.id_usuario),
-        anulada_en: Some(now),
-        motivo_anulacion: form.motivo_anulacion.as_deref().map(str::trim).map(str::to_string),
-        actualizado_en: now,
+        create!(Auditoria {
+            id_usuario: Some(actor_id),
+            tabla_afectada: "compras",
+            id_registro: c.id_compra,
+            accion: "COMPRA_ANULADA",
+            datos_antes: Some(json!({ "estado": "registrada" })),
+            datos_despues: Some(json!({ "estado": "anulada", "motivo": motivo.clone() })),
+        })
+        .await?;
+
+        Ok(Ok(c))
     })
-    .await?;
+    .await;
+
+    let updated_compra = match annul_result? {
+        Ok(c) => c,
+        Err(msg) => return Ok(json_error(StatusCode::UNPROCESSABLE_ENTITY, &msg)),
+    };
 
     Ok(Response::new(Json(json!({
         "success": true,
         "message": "Compra anulada y stock revertido con éxito.",
-        "data": compra,
+        "data": updated_compra,
     }))))
 }

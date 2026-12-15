@@ -6,7 +6,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::json;
 
-use crate::models::{CategoriaInventario, DetalleCompra, Producto, Usuario};
+use crate::models::{Auditoria, CategoriaInventario, DetalleCompra, DetalleVenta, Producto, Usuario};
 
 #[laravel::query]
 pub struct ProductoFilters {
@@ -140,6 +140,14 @@ pub async fn store(
             "El precio de venta base debe ser mayor a cero.",
         ));
     }
+    if let Some(ref pc) = form.precio_compra
+        && *pc <= Decimal::from(0)
+    {
+        return Ok(json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "El precio de compra debe ser mayor a cero.",
+        ));
+    }
     if CategoriaInventario::find(form.id_categoria).await?.is_none() {
         return Ok(json_error(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -222,6 +230,14 @@ pub async fn update_producto(
             "El precio de venta base debe ser mayor a cero.",
         ));
     }
+    if let Some(ref pc) = form.precio_compra
+        && *pc <= Decimal::from(0)
+    {
+        return Ok(json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "El precio de compra debe ser mayor a cero.",
+        ));
+    }
 
     let codigo_barra = match form.codigo_barra {
         Some(ref c) => {
@@ -250,6 +266,7 @@ pub async fn update_producto(
     let foto = form.foto.or_else(|| producto.foto.clone());
     let unidad_medida = form.unidad_medida.unwrap_or_else(|| producto.unidad_medida.clone());
     let precio_compra = form.precio_compra.or_else(|| producto.precio_compra.clone());
+    let stock_anterior = producto.stock_actual;
     let stock_actual = form.stock_actual.unwrap_or(producto.stock_actual);
     let stock_minimo = form.stock_minimo.unwrap_or(producto.stock_minimo);
     let activo = form.activo.unwrap_or(producto.activo);
@@ -270,6 +287,18 @@ pub async fn update_producto(
         actualizado_en: now,
     })
     .await?;
+
+    if stock_actual != stock_anterior {
+        let _ = create!(Auditoria {
+            id_usuario: Some(actor.id_usuario),
+            tabla_afectada: "productos",
+            id_registro: producto.id_producto,
+            accion: "PRODUCTO_STOCK_AJUSTADO",
+            datos_antes: Some(json!({ "stock_actual": stock_anterior })),
+            datos_despues: Some(json!({ "stock_actual": stock_actual })),
+        })
+        .await;
+    }
 
     Ok(Response::new(Json(json!({
         "success": true,
@@ -316,6 +345,18 @@ pub async fn destroy(Params(id): Params<i64>) -> laravel::Result<Response> {
         return Ok(json_error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "No se puede eliminar un producto con compras registradas. Desactívalo en su lugar.",
+        ));
+    }
+
+    let has_ventas = DetalleVenta::query()
+        .filter(DetalleVenta::id_producto.eq(id))
+        .first()
+        .await?
+        .is_some();
+    if has_ventas {
+        return Ok(json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "No se puede eliminar un producto con ventas registradas. Desactívalo en su lugar.",
         ));
     }
 
