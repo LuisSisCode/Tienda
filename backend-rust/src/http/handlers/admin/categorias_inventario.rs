@@ -5,6 +5,8 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
+use crate::http::handlers::admin::resources::categoria_resource;
+use crate::http::handlers::admin::responses::json_error;
 use crate::models::{CategoriaInventario, Inventario, Producto, Usuario};
 
 #[laravel::query]
@@ -34,36 +36,6 @@ pub struct UpdateCategoriaInput {
     #[validate(max_length(500))]
     pub descripcion: Option<String>,
     pub activo: Option<bool>,
-}
-
-fn json_error(status: StatusCode, message: &str) -> Response {
-    Response::new((
-        status,
-        Json(json!({
-            "success": false,
-            "message": message,
-        })),
-    ))
-}
-
-async fn categoria_resource(cat: &CategoriaInventario) -> laravel::Result<Value> {
-    let inv = Inventario::find(cat.id_inventario).await?;
-
-    Ok(json!({
-        "id": cat.id_categoria,
-        "id_categoria": cat.id_categoria,
-        "id_inventario": cat.id_inventario,
-        "nombre": cat.nombre,
-        "descripcion": cat.descripcion,
-        "activo": cat.activo,
-        "inventario": inv.map(|i| json!({
-            "id": i.id_inventario,
-            "id_inventario": i.id_inventario,
-            "nombre": i.nombre,
-        })),
-        "creado_en": cat.creado_en.to_string(),
-        "actualizado_en": cat.actualizado_en.to_string(),
-    }))
 }
 
 pub async fn index(Query(filters): Query<CategoriaFilters>) -> laravel::Result<Json<Value>> {

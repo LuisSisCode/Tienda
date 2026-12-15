@@ -1,6 +1,72 @@
 use laravel::numeric::Decimal;
 use laravel::prelude::*;
+use laravel::time::Timestamp;
 use serde_json::{Value, json};
+
+#[derive(Default)]
+#[laravel::query]
+pub struct ReporteFilters {
+    pub fecha_inicio: Option<String>,
+    pub fecha_fin: Option<String>,
+    pub periodo: Option<String>,
+}
+
+fn parse_ymd_seconds(s: &str, end_of_day: bool) -> Option<i64> {
+    let date_part = s.trim().get(..10)?;
+    let mut parts = date_part.split('-');
+    let y: i64 = parts.next()?.parse().ok()?;
+    let m: i64 = parts.next()?.parse().ok()?;
+    let d: i64 = parts.next()?.parse().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    // Howard Hinnant civil-from-days / days-from-civil
+    let y_adj = if m <= 2 { y - 1 } else { y };
+    let era = y_adj.div_euclid(400);
+    let yoe = y_adj.rem_euclid(400);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let base = days * 86_400 + 4 * 3600; // America/La_Paz UTC-4 -> UTC
+    Some(if end_of_day { base + 86_399 } else { base })
+}
+
+fn resolve_date_bounds(filters: &ReporteFilters) -> (Option<i64>, Option<i64>) {
+    let mut start = filters
+        .fecha_inicio
+        .as_deref()
+        .and_then(|s| parse_ymd_seconds(s, false));
+    let mut end = filters.fecha_fin.as_deref().and_then(|s| parse_ymd_seconds(s, true));
+
+    if start.is_none()
+        && let Some(ref periodo) = filters.periodo
+    {
+        let now_ts: Timestamp = laravel::now().into();
+        let now_s = now_ts.as_second();
+        let today_start = now_s - (now_s - 4 * 3600).rem_euclid(86_400);
+        let days_back = match periodo.trim().to_lowercase().as_str() {
+            "hoy" => Some(0),
+            "semana" => Some(7),
+            "mes" => Some(30),
+            "trimestre" => Some(90),
+            "anio" | "año" => Some(365),
+            _ => None,
+        };
+        if let Some(d) = days_back {
+            start = Some(today_start - d * 86_400);
+            if end.is_none() {
+                end = Some(now_s);
+            }
+        }
+    }
+
+    (start, end)
+}
+
+fn in_bounds(ts: Timestamp, start: Option<i64>, end: Option<i64>) -> bool {
+    let s = ts.as_second();
+    start.is_none_or(|lo| s >= lo) && end.is_none_or(|hi| s <= hi)
+}
 
 use crate::models::{
     Auditoria, Caja, CategoriaFinanciero, CategoriaInventario, Cliente, DetalleVenta, Devolucion, MovimientoCaja,
@@ -56,7 +122,8 @@ pub async fn resumen_general() -> laravel::Result<Json<Value>> {
     })))
 }
 
-pub async fn tendencias() -> laravel::Result<Json<Value>> {
+pub async fn tendencias(Query(filters): Query<ReporteFilters>) -> laravel::Result<Json<Value>> {
+    let (start, end) = resolve_date_bounds(&filters);
     let ventas = Venta::query()
         .filter(Venta::estado.eq("completada"))
         .order_by(Venta::fecha_hora.desc())
@@ -66,6 +133,7 @@ pub async fn tendencias() -> laravel::Result<Json<Value>> {
 
     let series: Vec<Value> = ventas
         .into_iter()
+        .filter(|v| in_bounds(v.fecha_hora, start, end))
         .map(|v| {
             json!({
                 "id_venta": v.id_venta,
@@ -81,8 +149,15 @@ pub async fn tendencias() -> laravel::Result<Json<Value>> {
     })))
 }
 
-pub async fn reporte_ventas() -> laravel::Result<Json<Value>> {
-    let ventas = Venta::query().order_by(Venta::id_venta.desc()).get().await?;
+pub async fn reporte_ventas(Query(filters): Query<ReporteFilters>) -> laravel::Result<Json<Value>> {
+    let (start, end) = resolve_date_bounds(&filters);
+    let ventas: Vec<Venta> = Venta::query()
+        .order_by(Venta::id_venta.desc())
+        .get()
+        .await?
+        .into_iter()
+        .filter(|v| in_bounds(v.fecha_hora, start, end))
+        .collect();
     let completadas: Vec<&Venta> = ventas.iter().filter(|v| v.estado == "completada").collect();
     let anuladas = ventas.iter().filter(|v| v.estado == "anulada").count();
 
@@ -102,9 +177,16 @@ pub async fn reporte_ventas() -> laravel::Result<Json<Value>> {
     })))
 }
 
-pub async fn desempeno_ventas() -> laravel::Result<Json<Value>> {
+pub async fn desempeno_ventas(Query(filters): Query<ReporteFilters>) -> laravel::Result<Json<Value>> {
+    let (start, end) = resolve_date_bounds(&filters);
     let usuarios = Usuario::all().await?;
-    let ventas = Venta::query().filter(Venta::estado.eq("completada")).get().await?;
+    let ventas: Vec<Venta> = Venta::query()
+        .filter(Venta::estado.eq("completada"))
+        .get()
+        .await?
+        .into_iter()
+        .filter(|v| in_bounds(v.fecha_hora, start, end))
+        .collect();
 
     let por_vendedor: Vec<Value> = usuarios
         .into_iter()
@@ -241,8 +323,15 @@ pub async fn reporte_clientes() -> laravel::Result<Json<Value>> {
     })))
 }
 
-pub async fn reporte_financiero() -> laravel::Result<Json<Value>> {
-    let movimientos = MovimientoFinanciero::all().await?;
+pub async fn reporte_financiero(Query(filters): Query<ReporteFilters>) -> laravel::Result<Json<Value>> {
+    let (start, end) = resolve_date_bounds(&filters);
+    let movimientos: Vec<MovimientoFinanciero> = MovimientoFinanciero::query()
+        .filter(MovimientoFinanciero::anulado.eq(false))
+        .get()
+        .await?
+        .into_iter()
+        .filter(|m| in_bounds(m.fecha, start, end))
+        .collect();
     let categorias = CategoriaFinanciero::all().await?;
 
     let mut ingresos = Decimal::from(0);
@@ -270,12 +359,22 @@ pub async fn reporte_financiero() -> laravel::Result<Json<Value>> {
     })))
 }
 
-pub async fn libro_caja() -> laravel::Result<Json<Value>> {
-    let cajas = Caja::query().order_by(Caja::id_caja.desc()).get().await?;
-    let movimientos = MovimientoCaja::query()
+pub async fn libro_caja(Query(filters): Query<ReporteFilters>) -> laravel::Result<Json<Value>> {
+    let (start, end) = resolve_date_bounds(&filters);
+    let cajas: Vec<Caja> = Caja::query()
+        .order_by(Caja::id_caja.desc())
+        .get()
+        .await?
+        .into_iter()
+        .filter(|c| in_bounds(c.fecha_apertura, start, end))
+        .collect();
+    let movimientos: Vec<MovimientoCaja> = MovimientoCaja::query()
         .order_by(MovimientoCaja::id_movimiento_caja.desc())
         .get()
-        .await?;
+        .await?
+        .into_iter()
+        .filter(|m| in_bounds(m.fecha, start, end))
+        .collect();
 
     Ok(Json(json!({
         "success": true,

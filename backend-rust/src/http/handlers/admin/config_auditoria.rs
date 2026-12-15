@@ -4,6 +4,7 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde_json::json;
 
+use crate::http::handlers::admin::responses::json_error;
 use crate::models::{Auditoria, AuditoriaSeguridad, Configuracion, Modulo, Usuario};
 
 #[laravel::input]
@@ -19,16 +20,6 @@ pub struct UpdateConfigInput {
 pub struct AuditoriaFilters {
     pub tabla_afectada: Option<String>,
     pub accion: Option<String>,
-}
-
-fn json_error(status: StatusCode, message: &str) -> Response {
-    Response::new((
-        status,
-        Json(json!({
-            "success": false,
-            "message": message,
-        })),
-    ))
 }
 
 pub async fn modulos_index() -> laravel::Result<Json<serde_json::Value>> {

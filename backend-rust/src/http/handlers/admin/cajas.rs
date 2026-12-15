@@ -6,7 +6,9 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::json;
 
+use crate::http::handlers::admin::responses::json_error;
 use crate::models::{Auditoria, Caja, MovimientoCaja, Usuario, Venta};
+use crate::services::pdf::render_lines_pdf;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -32,16 +34,6 @@ pub struct MovimientoCajaInput {
     pub monto: Decimal,
     #[validate(required, max_length(200))]
     pub descripcion: String,
-}
-
-fn json_error(status: StatusCode, message: &str) -> Response {
-    Response::new((
-        status,
-        Json(json!({
-            "success": false,
-            "message": message,
-        })),
-    ))
 }
 
 async fn calc_movimientos_caja(id_caja: i64) -> laravel::Result<(Vec<MovimientoCaja>, Decimal, Decimal)> {
@@ -127,18 +119,46 @@ pub async fn descargar_pdf(Params(id): Params<i64>) -> laravel::Result<Response>
     let monto_esperado =
         caja.monto_apertura.clone() + total_ventas.clone() + ingresos_caja.clone() - egresos_caja.clone();
 
-    Ok(Response::new(Json(json!({
-        "success": true,
-        "caja": caja,
-        "resumen": {
-            "cantidad_ventas": ventas.len(),
-            "total_ventas": total_ventas,
-            "ingresos_caja": ingresos_caja,
-            "egresos_caja": egresos_caja,
-            "monto_esperado": monto_esperado,
-        },
-        "movimientos": movimientos,
-    }))))
+    let mut lines = vec![
+        format!("Caja #{id} - Estado: {}", caja.estado),
+        format!("Fecha apertura: {}", caja.fecha_apertura),
+        format!(
+            "Fecha cierre: {}",
+            caja.fecha_cierre
+                .map(|t| t.to_string())
+                .unwrap_or_else(|| "Abierta".to_string())
+        ),
+        format!("Monto apertura: Bs {}", caja.monto_apertura),
+        format!(
+            "Monto cierre: Bs {}",
+            caja.monto_cierre
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_else(|| "-".to_string())
+        ),
+        format!("Cantidad de ventas: {}", ventas.len()),
+        format!("Total ventas: Bs {total_ventas}"),
+        format!("Ingresos adicionales: Bs {ingresos_caja}"),
+        format!("Egresos de caja: Bs {egresos_caja}"),
+        format!("Monto esperado en caja: Bs {monto_esperado}"),
+        String::new(),
+        "Movimientos de caja:".to_string(),
+    ];
+    for m in &movimientos {
+        lines.push(format!("  [{}] Bs {} - {}", m.tipo, m.monto, m.descripcion));
+    }
+
+    let pdf_bytes = render_lines_pdf(&format!("Resumen de Cierre de Caja #{id}"), &lines);
+    let disposition = format!("attachment; filename=\"cierre-caja-{id}.pdf\"");
+
+    Ok(Response::new((
+        StatusCode::OK,
+        [
+            ("content-type", "application/pdf"),
+            ("content-disposition", disposition.as_str()),
+        ],
+        pdf_bytes,
+    )))
 }
 
 pub async fn registrar_movimiento(

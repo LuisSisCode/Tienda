@@ -9,7 +9,9 @@ use rand::RngExt;
 use serde_json::json;
 
 use crate::http::handlers::admin::resources::usuario_resource;
+use crate::http::handlers::admin::responses::json_error;
 use crate::http::middleware::has_permission;
+use crate::http::middleware::is_administrador;
 use crate::models::{HistorialPassword, Rol, Usuario, UsuarioRol};
 
 #[laravel::query]
@@ -49,28 +51,6 @@ fn generate_temp_password() -> String {
     let mut bytes = [0u8; 12];
     rand::rng().fill(&mut bytes);
     format!("Tmp!{}9a", BASE64_URL.encode(bytes))
-}
-
-fn json_error(status: StatusCode, message: &str) -> Response {
-    Response::new((
-        status,
-        Json(json!({
-            "success": false,
-            "message": message,
-        })),
-    ))
-}
-
-async fn is_administrador(id_usuario: i64) -> laravel::Result<bool> {
-    let Some(admin_rol) = Rol::first_where(Rol::nombre.eq("Administrador")).await? else {
-        return Ok(false);
-    };
-
-    Ok(UsuarioRol::query()
-        .filter(UsuarioRol::id_usuario.eq(id_usuario) & UsuarioRol::id_rol.eq(admin_rol.id_rol))
-        .first()
-        .await?
-        .is_some())
 }
 
 async fn guard_admin_target(actor_id: i64, target_id: i64) -> laravel::Result<Option<Response>> {
@@ -319,6 +299,35 @@ pub async fn unlock(
     Ok(Response::new(Json(json!({
         "success": true,
         "message": "Usuario desbloqueado con éxito.",
+        "data": usuario_resource(&usuario).await?,
+    }))))
+}
+
+pub async fn activar_manualmente(
+    Authenticated(actor): Authenticated<Usuario>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Response> {
+    let Some(mut usuario) = Usuario::find(id).await? else {
+        return Ok(json_error(StatusCode::NOT_FOUND, "Usuario no encontrado."));
+    };
+    if let Some(resp) = guard_admin_target(actor.id_usuario, usuario.id_usuario).await? {
+        return Ok(resp);
+    }
+
+    let now: Timestamp = laravel::now().into();
+    let verificado = usuario.correo_verificado_en.unwrap_or(now);
+    update!(usuario {
+        estado: "activo",
+        correo_verificado_en: Some(verificado),
+        intentos_fallidos: 0,
+        bloqueado_hasta: None::<Timestamp>,
+        actualizado_en: now,
+    })
+    .await?;
+
+    Ok(Response::new(Json(json!({
+        "success": true,
+        "message": "Usuario y correo activados exitosamente.",
         "data": usuario_resource(&usuario).await?,
     }))))
 }

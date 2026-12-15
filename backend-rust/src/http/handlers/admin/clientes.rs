@@ -3,6 +3,8 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
+use crate::http::handlers::admin::resources::cliente_resource;
+use crate::http::handlers::admin::responses::json_error;
 use crate::models::Cliente;
 
 #[laravel::query]
@@ -36,29 +38,6 @@ pub struct UpdateClienteInput {
     #[validate(max_length(255))]
     pub direccion: Option<String>,
     pub activo: Option<bool>,
-}
-
-fn json_error(status: StatusCode, message: &str) -> Response {
-    Response::new((
-        status,
-        Json(json!({
-            "success": false,
-            "message": message,
-        })),
-    ))
-}
-
-fn cliente_resource(c: &Cliente) -> Value {
-    json!({
-        "id": c.id_cliente,
-        "id_cliente": c.id_cliente,
-        "nombre": c.nombre,
-        "telefono": c.telefono,
-        "cedula_i": c.cedula_i,
-        "direccion": c.direccion,
-        "activo": c.activo,
-        "creado_en": c.creado_en.to_string(),
-    })
 }
 
 pub async fn index(Query(filters): Query<ClienteFilters>) -> laravel::Result<Json<Value>> {

@@ -4,6 +4,7 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde_json::json;
 
+use crate::http::handlers::admin::responses::json_error;
 use crate::models::{Notificacion, Usuario};
 
 #[laravel::input]
@@ -16,16 +17,6 @@ pub struct StoreNotificacionInput {
     pub titulo: String,
     #[validate(required, max_length(500))]
     pub mensaje: String,
-}
-
-fn json_error(status: StatusCode, message: &str) -> Response {
-    Response::new((
-        status,
-        Json(json!({
-            "success": false,
-            "message": message,
-        })),
-    ))
 }
 
 pub async fn index(Authenticated(actor): Authenticated<Usuario>) -> laravel::Result<Json<serde_json::Value>> {

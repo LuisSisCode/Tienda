@@ -18,9 +18,14 @@ pub struct MovimientoFinanciero {
     pub id_movimiento: i64,
     pub id_usuario: i64,
     pub id_venta: Option<i64>,
+    pub id_compra: Option<i64>,
+    pub id_caja: Option<i64>,
     pub monto: Decimal,
     pub descripcion: Option<String>,
+    pub subtipo: Option<String>,
     pub numero_comprobante: Option<String>,
+    #[default]
+    pub anulado: bool,
     #[default]
     pub fecha: Timestamp,
     #[default]

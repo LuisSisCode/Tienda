@@ -15,6 +15,7 @@ pub mod notificaciones;
 pub mod productos;
 pub mod reportes;
 pub mod resources;
+pub mod responses;
 pub mod roles;
 pub mod usuarios;
 pub mod ventas;

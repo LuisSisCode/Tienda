@@ -6,6 +6,7 @@ use laravel::model::create;
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
+use crate::http::handlers::admin::responses::json_error;
 use crate::models::{
     Auditoria, Caja, CategoriaFinanciero, CategoriaInventario, Cliente, Configuracion, DetalleVenta, Inventario,
     MetodoPago, Modulo, MovimientoFinanciero, Producto, Rol, Usuario, Venta,
@@ -24,16 +25,6 @@ fn is_safe_filename(name: &str) -> bool {
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
-}
-
-fn json_error(status: StatusCode, message: &str) -> Response {
-    Response::new((
-        status,
-        Json(json!({
-            "success": false,
-            "message": message,
-        })),
-    ))
 }
 
 #[laravel::input]

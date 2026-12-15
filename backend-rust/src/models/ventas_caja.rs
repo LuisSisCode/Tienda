@@ -25,6 +25,8 @@ pub struct Caja {
     #[default]
     pub estado: String,
     pub observaciones: Option<String>,
+    #[default]
+    pub es_prueba: bool,
 }
 
 #[model(table = "ventas")]

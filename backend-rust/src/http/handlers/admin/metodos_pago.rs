@@ -3,6 +3,7 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde_json::json;
 
+use crate::http::handlers::admin::responses::json_error;
 use crate::models::{MetodoPago, Venta};
 
 #[laravel::input]
@@ -18,16 +19,6 @@ pub struct UpdateMetodoPagoInput {
     #[validate(max_length(40))]
     pub nombre: Option<String>,
     pub activo: Option<bool>,
-}
-
-fn json_error(status: StatusCode, message: &str) -> Response {
-    Response::new((
-        status,
-        Json(json!({
-            "success": false,
-            "message": message,
-        })),
-    ))
 }
 
 pub async fn index() -> laravel::Result<Json<serde_json::Value>> {

@@ -5,6 +5,7 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use crate::http::handlers::admin::resources::rol_resource;
+use crate::http::handlers::admin::responses::json_error;
 use crate::models::{Modulo, PermisoRolModulo, Rol, Usuario, UsuarioRol};
 
 #[laravel::input]
@@ -35,16 +36,6 @@ pub struct PermisoItemInput {
 #[validate(authenticated)]
 pub struct UpdatePermisosInput {
     pub permisos: Vec<PermisoItemInput>,
-}
-
-fn json_error(status: StatusCode, message: &str) -> Response {
-    Response::new((
-        status,
-        Json(json!({
-            "success": false,
-            "message": message,
-        })),
-    ))
 }
 
 pub async fn index() -> laravel::Result<Json<serde_json::Value>> {

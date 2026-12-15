@@ -414,13 +414,25 @@ async fn caja_venta_revert_finanzas_and_config_work_end_to_end(app: Application)
         .await
         .assert_ok();
 
-    // Caja PDF endpoint
+    // Caja PDF endpoint (application/pdf binary)
     let pdf_res = app
         .get(format!("/api/admin/cajas/{id_caja}/pdf"))
         .header("authorization", format!("Bearer {token}"))
         .await;
     pdf_res.assert_ok();
-    assert!(pdf_res.json()["resumen"].is_object());
+    assert_eq!(pdf_res.header("content-type"), Some("application/pdf"));
+    assert!(pdf_res.text().starts_with("%PDF-1.4"));
+
+    // Compras saldo-cajas-cerradas & Sanctum CSRF compat
+    let saldo_res = app
+        .get("/api/admin/compras/saldo-cajas-cerradas")
+        .header("authorization", format!("Bearer {token}"))
+        .await;
+    saldo_res.assert_ok();
+    assert!(saldo_res.json()["data"]["total_cajas_cerradas"].is_string());
+
+    let csrf_res = app.get("/sanctum/csrf-cookie").await;
+    csrf_res.assert_status(204);
 
     // Backup export + download + path-traversal rejection
     let exp_res = app

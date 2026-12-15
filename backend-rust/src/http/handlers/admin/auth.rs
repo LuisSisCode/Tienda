@@ -9,6 +9,7 @@ use rand::RngExt;
 use serde_json::json;
 
 use crate::http::handlers::admin::resources::usuario_resource;
+use crate::http::handlers::admin::responses::json_error;
 use crate::models::{AuditoriaSeguridad, DispositivoConfiable, HistorialPassword, PersonalAccessToken, Usuario};
 use crate::services::pqc_auth;
 
@@ -83,16 +84,6 @@ pub struct RecoverMasterKeyInput {
     pub clave_maestra: String,
     #[validate(required, min_length(12), max_length(128))]
     pub nueva_contrasena: String,
-}
-
-fn json_error(status: StatusCode, message: &str) -> Response {
-    Response::new((
-        status,
-        Json(json!({
-            "success": false,
-            "message": message,
-        })),
-    ))
 }
 
 async fn log_security_event(
@@ -225,7 +216,7 @@ pub async fn login(input: ValidRequest<LoginInput>) -> laravel::Result<Response>
 
     let user_json = usuario_resource(&usuario).await?;
 
-    Ok(Response::new(Json(json!({
+    let payload = json!({
         "success": true,
         "requires_password_change": requires_password_change,
         "token": issued.plain_token,
@@ -233,15 +224,29 @@ pub async fn login(input: ValidRequest<LoginInput>) -> laravel::Result<Response>
         "pqc_algorithm": "ML-DSA-65",
         "key_id": issued.record.key_id,
         "usuario": user_json,
-    }))))
+    });
+    if !requires_password_change {
+        let cookie = format!(
+            "pqc_session_token={}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800",
+            issued.plain_token
+        );
+        return Ok(Response::new((
+            StatusCode::OK,
+            [("set-cookie", cookie.as_str())],
+            Json(payload),
+        )));
+    }
+    Ok(Response::new(Json(payload)))
 }
 
-pub async fn logout(
-    Authenticated(usuario): Authenticated<Usuario>,
-    request: Request,
-) -> laravel::Result<Json<serde_json::Value>> {
-    if let Some(plain) = request.bearer_token() {
-        let token_hash = pqc_auth::sha256_hex(plain);
+pub async fn logout(Authenticated(usuario): Authenticated<Usuario>, request: Request) -> laravel::Result<Response> {
+    let token = request
+        .bearer_token()
+        .map(str::to_string)
+        .or_else(|| request.cookie("pqc_session_token"));
+
+    if let Some(plain) = token {
+        let token_hash = pqc_auth::sha256_hex(&plain);
         if let Some(token_row) =
             PersonalAccessToken::first_where(PersonalAccessToken::token_hash.eq(token_hash)).await?
         {
@@ -251,10 +256,17 @@ pub async fn logout(
 
     log_security_event("LOGOUT", &request, Some(usuario.id_usuario), None, None).await;
 
-    Ok(Json(json!({
-        "success": true,
-        "message": "Sesión cerrada con éxito."
-    })))
+    Ok(Response::new((
+        StatusCode::OK,
+        [(
+            "set-cookie",
+            "pqc_session_token=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0",
+        )],
+        Json(json!({
+            "success": true,
+            "message": "Sesión cerrada con éxito."
+        })),
+    )))
 }
 
 pub async fn me(Authenticated(usuario): Authenticated<Usuario>) -> laravel::Result<Json<serde_json::Value>> {
@@ -338,14 +350,22 @@ pub async fn change_password(
 
     let user_json = usuario_resource(&usuario).await?;
 
-    Ok(Response::new(Json(json!({
-        "success": true,
-        "message": "Contraseña actualizada con éxito.",
-        "token": issued.plain_token,
-        "token_type": "Bearer",
-        "pqc_algorithm": "ML-DSA-65",
-        "usuario": user_json,
-    }))))
+    let cookie = format!(
+        "pqc_session_token={}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800",
+        issued.plain_token
+    );
+    Ok(Response::new((
+        StatusCode::OK,
+        [("set-cookie", cookie.as_str())],
+        Json(json!({
+            "success": true,
+            "message": "Contraseña actualizada con éxito.",
+            "token": issued.plain_token,
+            "token_type": "Bearer",
+            "pqc_algorithm": "ML-DSA-65",
+            "usuario": user_json,
+        })),
+    )))
 }
 
 pub async fn register_mfa(Authenticated(mut usuario): Authenticated<Usuario>) -> laravel::Result<Response> {
@@ -483,7 +503,7 @@ pub async fn verify_mfa(
 
     let user_json = usuario_resource(&usuario).await?;
 
-    Ok(Response::new(Json(json!({
+    let payload = json!({
         "success": true,
         "requires_password_change": requires_password_change,
         "token": issued.plain_token,
@@ -491,7 +511,19 @@ pub async fn verify_mfa(
         "pqc_algorithm": "ML-DSA-65",
         "trusted_device_token": device_token_out,
         "usuario": user_json,
-    }))))
+    });
+    if !requires_password_change {
+        let cookie = format!(
+            "pqc_session_token={}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800",
+            issued.plain_token
+        );
+        return Ok(Response::new((
+            StatusCode::OK,
+            [("set-cookie", cookie.as_str())],
+            Json(payload),
+        )));
+    }
+    Ok(Response::new(Json(payload)))
 }
 
 pub async fn disable_mfa(

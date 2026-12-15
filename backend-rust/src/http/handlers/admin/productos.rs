@@ -6,8 +6,11 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
+use crate::http::handlers::admin::resources::producto_resource;
+use crate::http::handlers::admin::responses::json_error;
 use crate::http::middleware::has_permission;
 use crate::models::{Auditoria, CategoriaInventario, DetalleCompra, DetalleVenta, Producto, Usuario};
+use crate::services::barcode::generate_code128_png;
 
 #[laravel::query]
 pub struct ProductoFilters {
@@ -69,16 +72,6 @@ pub struct UpdateProductoInput {
     pub activo: Option<bool>,
 }
 
-fn json_error(status: StatusCode, message: &str) -> Response {
-    Response::new((
-        status,
-        Json(json!({
-            "success": false,
-            "message": message,
-        })),
-    ))
-}
-
 async fn can_view_costos(id_usuario: i64) -> laravel::Result<bool> {
     if has_permission(id_usuario, "Inventario", "puede_editar").await? {
         return Ok(true);
@@ -87,43 +80,6 @@ async fn can_view_costos(id_usuario: i64) -> laravel::Result<bool> {
         return Ok(true);
     }
     has_permission(id_usuario, "Finanzas", "puede_ver").await
-}
-
-async fn producto_resource(prod: &Producto, puede_ver_costos: bool) -> laravel::Result<Value> {
-    let cat = CategoriaInventario::find(prod.id_categoria).await?;
-    let stock_bajo = prod.stock_actual <= prod.stock_minimo;
-
-    let mut obj = json!({
-        "id": prod.id_producto,
-        "id_producto": prod.id_producto,
-        "nombre": prod.nombre_p,
-        "nombre_p": prod.nombre_p,
-        "codigo_barra": prod.codigo_barra,
-        "codigo_barras": prod.codigo_barra,
-        "foto": prod.foto,
-        "unidad_medida": prod.unidad_medida,
-        "precio_venta_base": prod.precio_venta_base,
-        "stock_actual": prod.stock_actual,
-        "stock_total": prod.stock_actual,
-        "stock_minimo": prod.stock_minimo,
-        "stock_bajo": stock_bajo,
-        "id_categoria": prod.id_categoria,
-        "activo": prod.activo,
-        "creado_en": prod.creado_en.to_string(),
-        "actualizado_en": prod.actualizado_en.to_string(),
-        "categoria": cat.map(|c| json!({
-            "id": c.id_categoria,
-            "id_categoria": c.id_categoria,
-            "id_inventario": c.id_inventario,
-            "nombre": c.nombre,
-        })),
-    });
-
-    if puede_ver_costos && let Some(map) = obj.as_object_mut() {
-        map.insert("precio_compra".to_string(), json!(prod.precio_compra));
-    }
-
-    Ok(obj)
 }
 
 pub async fn index(
@@ -438,4 +394,30 @@ pub async fn destroy(Params(id): Params<i64>) -> laravel::Result<Response> {
         "success": true,
         "message": "Producto eliminado con éxito.",
     }))))
+}
+
+pub async fn generar_codigo_barras(Params(id): Params<i64>) -> laravel::Result<Response> {
+    let Some(producto) = Producto::find(id).await? else {
+        return Ok(json_error(StatusCode::NOT_FOUND, "Producto no encontrado."));
+    };
+
+    let code = producto
+        .codigo_barra
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("PROD-{:06}", producto.id_producto));
+
+    let png = generate_code128_png(&code);
+    let disposition = format!("inline; filename=\"barcode-{}.png\"", producto.id_producto);
+
+    Ok(Response::new((
+        StatusCode::OK,
+        [
+            ("content-type", "image/png"),
+            ("content-disposition", disposition.as_str()),
+        ],
+        png,
+    )))
 }

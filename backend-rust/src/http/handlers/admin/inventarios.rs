@@ -3,6 +3,8 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
+use crate::http::handlers::admin::resources::inventario_resource;
+use crate::http::handlers::admin::responses::json_error;
 use crate::models::{CategoriaInventario, Inventario};
 
 #[laravel::query]
@@ -32,55 +34,6 @@ pub struct UpdateInventarioInput {
     #[validate(max_length(255))]
     pub foto: Option<String>,
     pub activo: Option<bool>,
-}
-
-fn json_error(status: StatusCode, message: &str) -> Response {
-    Response::new((
-        status,
-        Json(json!({
-            "success": false,
-            "message": message,
-        })),
-    ))
-}
-
-async fn inventario_resource(inv: &Inventario, include_categorias: bool) -> laravel::Result<Value> {
-    let mut obj = json!({
-        "id": inv.id_inventario,
-        "id_inventario": inv.id_inventario,
-        "nombre": inv.nombre,
-        "descripcion": inv.descripcion,
-        "foto": inv.foto,
-        "activo": inv.activo,
-        "creado_en": inv.creado_en.to_string(),
-    });
-
-    if include_categorias {
-        let categorias = CategoriaInventario::query()
-            .filter(CategoriaInventario::id_inventario.eq(inv.id_inventario))
-            .order_by(CategoriaInventario::id_categoria.asc())
-            .get()
-            .await?;
-
-        let cats_json: Vec<Value> = categorias
-            .into_iter()
-            .map(|c| {
-                json!({
-                    "id": c.id_categoria,
-                    "id_categoria": c.id_categoria,
-                    "nombre": c.nombre,
-                    "descripcion": c.descripcion,
-                    "activo": c.activo,
-                })
-            })
-            .collect();
-
-        if let Some(map) = obj.as_object_mut() {
-            map.insert("categorias".to_string(), Value::Array(cats_json));
-        }
-    }
-
-    Ok(obj)
 }
 
 pub async fn index(Query(filters): Query<InventarioFilters>) -> laravel::Result<Json<Value>> {

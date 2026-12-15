@@ -5,6 +5,7 @@ use laravel::numeric::Decimal;
 use laravel::prelude::*;
 use serde_json::json;
 
+use crate::http::handlers::admin::responses::json_error;
 use crate::models::{Auditoria, CategoriaFinanciero, MovimientoFinanciero, Usuario};
 
 #[laravel::query]
@@ -44,16 +45,6 @@ pub struct StoreMovimientoInput {
     pub descripcion: Option<String>,
     #[validate(max_length(50))]
     pub numero_comprobante: Option<String>,
-}
-
-fn json_error(status: StatusCode, message: &str) -> Response {
-    Response::new((
-        status,
-        Json(json!({
-            "success": false,
-            "message": message,
-        })),
-    ))
 }
 
 pub async fn categorias_index() -> laravel::Result<Json<serde_json::Value>> {
