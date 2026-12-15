@@ -1,0 +1,16 @@
+{
+  "css.lint.unknownAtRules": "ignore",
+  "cSpell.words": [
+    "comprar",
+    "Gianna",
+    "bolivia",
+    "envíos",
+    "prendas",
+    "alquilar"
+  ],
+  "cSpell.language": "en,es",
+  "eslint.workingDirectories": [
+    "./web-publico",
+    "./admin"
+  ]
+}

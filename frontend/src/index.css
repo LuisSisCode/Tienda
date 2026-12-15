@@ -1,0 +1,460 @@
+@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,600&family=Playfair+Display:ital,wght@0,600;0,700;0,800;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Great+Vibes&family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap');
+@import "tailwindcss";
+
+@theme {
+  /* ── Admin ──────────────────────────────────── */
+  --font-sans: 'Outfit', sans-serif;
+  --color-primary: #8C6D46;
+  --color-primary-hover: #6E5430;
+  --color-brand-pink: #FAF5EF;
+
+  /* ── Sitio Público ("Warm Luxury" High-Contrast Palette) ───── */
+  --color-surface: #FAF8F5;      /* Blanco Marfil para fondos generales */
+  --color-surface-alt: #EFE6D8;  /* Crema Sedoso para fondos secundarios */
+  --color-charcoal: #1A1A1A;     /* Negro Grafito para títulos y textos principales */
+  --color-charcoal-deep: #121212;
+  --color-muted: #524941;        /* Marrón Tostado Medio para descripciones e iconos legibles */
+  --color-muted-strong: #2D2620; /* Marrón Oscuro Profundo para subtítulos y breadcrumbs */
+  --color-brand: #8C6D46;        /* Bronce Champán Elegante de Alto Contraste */
+  --color-brand-dark: #6E5430;   /* Bronce Espresso para hovers y bordes */
+  --color-accent: #E5D3BE;       /* Champán Satín para acentos o fondos tenues */
+  --color-whatsapp: #25D366;     /* Verde para el botón flotante */
+  --color-whatsapp-dark: #20BD5A;
+  --color-vino: #8C6D46;         /* Mapeo de compatibilidad */
+  --color-cobre: #8C6D46;        /* Mapeo de compatibilidad */
+  --color-cobre-dark: #6E5430;   /* Mapeo de compatibilidad */
+  --font-serif: 'Playfair Display', Georgia, serif;
+  --font-script: 'Great Vibes', cursive;
+
+  /* ── z-index ────────────────────────────────── */
+  --z-100: 100;
+  --z-70: 70;
+  --z-60: 60;
+}
+
+/**
+ * ─────────────────────────────────────────────────────────────────────────────
+ * PROYECTO AMERICAN GIANNA — ESTÁNDAR GLOBAL DE ESPACIADOS Y PADDINGS (UX/UI)
+ * ─────────────────────────────────────────────────────────────────────────────
+ * 1. Grids & Tarjetas KPI: className="grid grid-cols-2 lg:grid-cols-4 gap-2 md:gap-3"
+ * 2. Card Padding Interno: p-4 (16px) como norma estándar.
+ * 3. Page Layout Padding:  pt-4 px-3 sm:px-4 pb-6 (vía AppLayout.jsx).
+ * 4. Espaciado Bloques:     space-y-3 o gap-3 entre tarjetas y secciones.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+
+body {
+  margin: 0;
+  padding: 0;
+  background-color: #FAF8F5;
+  color: #1A1A1A;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+/* ─── ANIMACIÓN DE CARRUSEL CONTINUO INFINITO (MARQUEE) ──────── */
+@keyframes marquee-carrusel {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-marquee-continuous {
+  display: flex;
+  width: max-content;
+  animation: marquee-carrusel 28s linear infinite;
+  will-change: transform;
+}
+
+.animate-marquee-continuous:hover {
+  animation-play-state: paused;
+}
+
+/* ─── MODO OSCURO GLOBAL PARA TODO EL SISTEMA ─────────────────── */
+html.dark body {
+  background-color: #0f0f12 !important;
+  color: #f4f4f5 !important;
+}
+
+html.dark header {
+  background-color: #161619 !important;
+  border-color: #27272a !important;
+  color: #f4f4f5 !important;
+}
+
+html.dark main {
+  background-color: #0f0f12 !important;
+}
+
+html.dark .bg-white {
+  background-color: #18181b !important;
+  border-color: #27272a !important;
+  color: #f4f4f5 !important;
+}
+
+html.dark .bg-neutral-50,
+html.dark .bg-neutral-100 {
+  background-color: #27272a !important;
+  color: #e4e4e7 !important;
+}
+
+html.dark .text-neutral-900,
+html.dark .text-neutral-800,
+html.dark .text-neutral-700 {
+  color: #f4f4f5 !important;
+}
+
+html.dark .text-neutral-600,
+html.dark .text-neutral-500 {
+  color: #a1a1aa !important;
+}
+
+html.dark .border-neutral-200,
+html.dark .border-neutral-200\/80,
+html.dark .border-neutral-200\/90,
+html.dark .border-neutral-100 {
+  border-color: #27272a !important;
+}
+
+html.dark input:not([type="checkbox"]):not([type="radio"]),
+html.dark select,
+html.dark textarea {
+  background-color: #18181b !important;
+  border-color: #3f3f46 !important;
+  color: #f4f4f5 !important;
+}
+
+html.dark table thead th {
+  background-color: #27272a !important;
+  color: #e4e4e7 !important;
+  border-color: #3f3f46 !important;
+}
+
+html.dark table tbody tr {
+  border-color: #27272a !important;
+}
+
+html.dark table tbody td {
+  border-color: #27272a !important;
+  color: #e4e4e7 !important;
+}
+
+html.dark table tbody tr:hover {
+  background-color: rgba(39, 39, 42, 0.6) !important;
+}
+
+/* Slide in animation for mobile drawer */
+@keyframes slide-in {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+.animate-slide-in {
+  animation: slide-in 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Subtle spin slow for loading histories */
+@keyframes spin-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-spin-slow {
+  animation: spin-slow 8s linear infinite;
+}
+
+/* Shake animation for error messages */
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  10%, 50%, 90% { transform: translateX(-6px); }
+  30%, 70% { transform: translateX(6px); }
+}
+
+.animate-shake {
+  animation: shake 0.45s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+/* Fade-in for page and card transitions */
+@keyframes fade-in {
+  from { opacity: 0; transform: translateY(12px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes phrase-slide {
+  0% {
+    opacity: 0;
+    transform: translateX(-35px);
+  }
+  60% {
+    opacity: 1;
+    transform: translateX(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-phrase-slide {
+  animation: phrase-slide 1.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-fade-in {
+  animation: fade-in 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Fade-in-up for staggered children */
+@keyframes fade-in-up {
+  from { opacity: 0; transform: translateY(20px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.animate-fade-in-up {
+  animation: fade-in-up 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Pulse ring for OTP inputs */
+@keyframes pulse-ring {
+  0%   { box-shadow: 0 0 0 0 rgba(227, 30, 36, 0.4); }
+  70%  { box-shadow: 0 0 0 8px rgba(227, 30, 36, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(227, 30, 36, 0); }
+}
+
+@keyframes scan-restored-pulse {
+  0% {
+    background-color: rgba(140, 109, 70, 0.15);
+    border-color: #8C6D46;
+    box-shadow: 0 0 0 3px rgba(140, 109, 70, 0.25);
+  }
+  100% {
+    background-color: transparent;
+    border-color: inherit;
+    box-shadow: none;
+  }
+}
+
+.input-scan-restored {
+  animation: scan-restored-pulse 0.35s ease-out forwards;
+}
+
+.animate-pulse-ring {
+  animation: pulse-ring 1.5s ease-out infinite;
+}
+
+/* ─── CUSTOM SLEEK SCROLLBARS ────────────────────────────── */
+
+/* Dark Sidebar Scrollbar */
+.custom-sidebar-scrollbar::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+.custom-sidebar-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.custom-sidebar-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: 9999px;
+}
+
+.custom-sidebar-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #8C6D46;
+}
+
+/* Firefox support for sidebar */
+.custom-sidebar-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
+}
+
+/* Global Light Scrollbars for Modals & Grids */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.15);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #8C6D46;
+}
+
+/* ─── PRINTING STYLES FOR THERMAL RECEIPTS & LABELS (NATIVE VECTOR) ───────── */
+@media print {
+  @page {
+    margin: 0 !important;
+    padding: 0 !important;
+    size: auto;
+  }
+
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  
+  /* CASO 1: Impresión de ticket / boleta térmica activa (80mm con corte automático) */
+  body.has-active-print-ticket {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+  body.has-active-print-ticket #root,
+  body.has-active-print-ticket #root > *,
+  body.has-active-print-ticket body > *,
+  body.has-active-print-ticket .fixed {
+    visibility: hidden !important;
+  }
+  body.has-active-print-ticket .print-ticket-active,
+  body.has-active-print-ticket .print-ticket-active * {
+    visibility: visible !important;
+    opacity: 1 !important;
+  }
+  body.has-active-print-ticket .print-ticket-active {
+    position: fixed !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    max-width: 70mm !important;
+    height: auto !important;
+    margin: 0 auto !important;
+    padding: 1mm 2mm !important;
+    box-sizing: border-box !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    z-index: 999999 !important;
+    page-break-inside: avoid !important;
+  }
+
+  /* CASO 2: Impresión de etiqueta adhesiva térmica activa (50mm x 25mm) */
+  body.has-active-print-label {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+  body.has-active-print-label #root,
+  body.has-active-print-label #root > *,
+  body.has-active-print-label body > *,
+  body.has-active-print-label .fixed:not(.label-print-portal):not(:has(.print-label-active)) {
+    visibility: hidden !important;
+  }
+  body.has-active-print-label .print-label-active,
+  body.has-active-print-label .print-label-active *,
+  body.has-active-print-label .label-print-portal,
+  body.has-active-print-label .label-print-portal * {
+    visibility: visible !important;
+    opacity: 1 !important;
+  }
+  body.has-active-print-label .print-label-active,
+  body.has-active-print-label .label-print-portal {
+    position: fixed !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 50mm !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    z-index: 9999999 !important;
+    overflow: visible !important;
+  }
+  body.has-active-print-label .barcode-label-50x25 {
+    width: 50mm !important;
+    height: 25mm !important;
+    max-width: 50mm !important;
+    max-height: 25mm !important;
+    margin: 0 !important;
+    padding: 1.2mm 1.5mm !important;
+    box-sizing: border-box !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: space-between !important;
+    overflow: hidden !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    page-break-after: always !important;
+    break-after: page !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+  body.has-active-print-label .barcode-label-50x25 svg {
+    display: block !important;
+    visibility: visible !important;
+    max-width: 48mm !important;
+    max-height: 12.5mm !important;
+    margin: 0 auto !important;
+  }
+
+  /* CASO 3: Impresión normal (Ej: Reportes, cierres de caja) */
+  body:not(.has-active-print-ticket):not(.has-active-print-label) aside,
+  body:not(.has-active-print-ticket):not(.has-active-print-label) header,
+  body:not(.has-active-print-ticket):not(.has-active-print-label) .no-print {
+    display: none !important;
+  }
+  body:not(.has-active-print-ticket):not(.has-active-print-label) main {
+    padding: 0 !important;
+    margin: 0 !important;
+    background: white !important;
+    color: black !important;
+  }
+}
+
+/* ─── ANIMACIÓN ULTRA-NOTORIA PARA BOTÓN CIERRE DE CAJA ─── */
+@keyframes glow-pulse-cierre {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(227, 30, 36, 0.55), 0 4px 12px rgba(0, 0, 0, 0.25);
+    transform: translateY(0);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(227, 30, 36, 0), 0 6px 20px rgba(227, 30, 36, 0.4);
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes sweep-light {
+  0% { transform: translateX(-150%) skewX(-20deg); }
+  35%, 100% { transform: translateX(250%) skewX(-20deg); }
+}
+
+.animate-glow-cierre {
+  animation: glow-pulse-cierre 2.2s ease-in-out infinite;
+}
+
+.animate-sweep-light {
+  animation: sweep-light 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* ─── DESACTIVAR SPINNERS EN INPUTS NUMÉRICOS (GLOBAL) ─── */
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}

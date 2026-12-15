@@ -1,0 +1,43 @@
+
+# Python
+reports-service/.venv/
+reports-service/venv/
+**/__pycache__/
+*.pyc
+reports-service/.env
+reports-service/*.json
+!reports-service/.env.example
+
+# Basura de pruebas
+reporte_*.pdf
+backend/scripts/dump_*.php
+backend/scripts/test_*.php
+backend/scripts/inspect_*.php
+reports-service/debug_*.py
+
+docker-compose.yml
+*.zip
+*.sql
+*.gz
+*.xlsx
+*.xls
+*.skill
+
+# Secrets & env
+.env
+.env.*
+!.env.example
+backend/.env
+frontend/.env
+backend-rust/.env
+
+# Dependencies & build artifacts
+backend/vendor/
+frontend/node_modules/
+frontend/dist/
+backend-rust/target/
+backend-rust/node_modules/
+backend-rust/public/build/
+.scratch_deploy/
+.skill-extracted/
+
