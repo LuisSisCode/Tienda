@@ -1,7 +1,10 @@
+use laravel::http::StatusCode;
 use laravel::numeric::Decimal;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::{Value, json};
+
+use crate::services::pdf::render_lines_pdf;
 
 #[derive(Default)]
 #[laravel::query]
@@ -9,6 +12,47 @@ pub struct ReporteFilters {
     pub fecha_inicio: Option<String>,
     pub fecha_fin: Option<String>,
     pub periodo: Option<String>,
+    pub formato: Option<String>,
+}
+
+fn csv_escape(cell: &str) -> String {
+    if cell.contains(',') || cell.contains('"') || cell.contains('\n') {
+        format!("\"{}\"", cell.replace('"', "\"\""))
+    } else {
+        cell.to_string()
+    }
+}
+
+fn csv_response(filename: &str, headers: &[&str], rows: &[Vec<String>]) -> Response {
+    let mut csv = String::from("\u{FEFF}");
+    csv.push_str(&headers.iter().map(|h| csv_escape(h)).collect::<Vec<_>>().join(","));
+    csv.push('\n');
+    for row in rows {
+        csv.push_str(&row.iter().map(|c| csv_escape(c)).collect::<Vec<_>>().join(","));
+        csv.push('\n');
+    }
+    let disposition = format!("attachment; filename=\"{filename}\"");
+    Response::new((
+        StatusCode::OK,
+        [
+            ("content-type", "text/csv; charset=utf-8"),
+            ("content-disposition", disposition.as_str()),
+        ],
+        csv.into_bytes(),
+    ))
+}
+
+fn pdf_response(filename: &str, title: &str, lines: &[String]) -> Response {
+    let bytes = render_lines_pdf(title, lines);
+    let disposition = format!("attachment; filename=\"{filename}\"");
+    Response::new((
+        StatusCode::OK,
+        [
+            ("content-type", "application/pdf"),
+            ("content-disposition", disposition.as_str()),
+        ],
+        bytes,
+    ))
 }
 
 fn parse_ymd_seconds(s: &str, end_of_day: bool) -> Option<i64> {
@@ -149,8 +193,8 @@ pub async fn tendencias(Query(filters): Query<ReporteFilters>) -> laravel::Resul
     })))
 }
 
-pub async fn reporte_ventas(Query(filters): Query<ReporteFilters>) -> laravel::Result<Json<Value>> {
-    let (start, end) = resolve_date_bounds(&filters);
+pub async fn compute_reporte_ventas_json(filters: &ReporteFilters) -> laravel::Result<Value> {
+    let (start, end) = resolve_date_bounds(filters);
     let ventas: Vec<Venta> = Venta::query()
         .order_by(Venta::id_venta.desc())
         .get()
@@ -166,7 +210,7 @@ pub async fn reporte_ventas(Query(filters): Query<ReporteFilters>) -> laravel::R
         total += v.total.clone();
     }
 
-    Ok(Json(json!({
+    Ok(json!({
         "success": true,
         "data": {
             "total_ventas": total,
@@ -174,7 +218,61 @@ pub async fn reporte_ventas(Query(filters): Query<ReporteFilters>) -> laravel::R
             "cantidad_anuladas": anuladas,
             "ventas": ventas,
         },
-    })))
+    }))
+}
+
+pub async fn reporte_ventas(Query(filters): Query<ReporteFilters>) -> laravel::Result<Response> {
+    let fmt = filters
+        .formato
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("json")
+        .to_lowercase();
+
+    if matches!(fmt.as_str(), "csv" | "excel" | "pdf") {
+        let (start, end) = resolve_date_bounds(&filters);
+        let ventas: Vec<Venta> = Venta::query()
+            .order_by(Venta::id_venta.desc())
+            .get()
+            .await?
+            .into_iter()
+            .filter(|v| in_bounds(v.fecha_hora, start, end))
+            .collect();
+
+        if fmt == "pdf" {
+            let lines: Vec<String> = ventas
+                .iter()
+                .take(40)
+                .map(|v| {
+                    format!(
+                        "#{} | {} | Bs {} | {}",
+                        v.numero_boleta, v.estado, v.total, v.fecha_hora
+                    )
+                })
+                .collect();
+            return Ok(pdf_response("reporte-ventas.pdf", "Reporte de Ventas", &lines));
+        }
+
+        let rows: Vec<Vec<String>> = ventas
+            .iter()
+            .map(|v| {
+                vec![
+                    v.numero_boleta.to_string(),
+                    v.razon_social.clone().unwrap_or_default(),
+                    v.total.to_string(),
+                    v.estado.clone(),
+                    v.fecha_hora.to_string(),
+                ]
+            })
+            .collect();
+        return Ok(csv_response(
+            "reporte-ventas.csv",
+            &["Boleta", "Cliente", "Total", "Estado", "Fecha"],
+            &rows,
+        ));
+    }
+
+    Ok(Response::new(Json(compute_reporte_ventas_json(&filters).await?)))
 }
 
 pub async fn desempeno_ventas(Query(filters): Query<ReporteFilters>) -> laravel::Result<Json<Value>> {
@@ -323,8 +421,8 @@ pub async fn reporte_clientes() -> laravel::Result<Json<Value>> {
     })))
 }
 
-pub async fn reporte_financiero(Query(filters): Query<ReporteFilters>) -> laravel::Result<Json<Value>> {
-    let (start, end) = resolve_date_bounds(&filters);
+pub async fn compute_reporte_financiero_json(filters: &ReporteFilters) -> laravel::Result<Value> {
+    let (start, end) = resolve_date_bounds(filters);
     let movimientos: Vec<MovimientoFinanciero> = MovimientoFinanciero::query()
         .filter(MovimientoFinanciero::anulado.eq(false))
         .get()
@@ -348,7 +446,7 @@ pub async fn reporte_financiero(Query(filters): Query<ReporteFilters>) -> larave
 
     let utilidad = ingresos.clone() - egresos.clone();
 
-    Ok(Json(json!({
+    Ok(json!({
         "success": true,
         "data": {
             "ingresos": ingresos,
@@ -356,7 +454,44 @@ pub async fn reporte_financiero(Query(filters): Query<ReporteFilters>) -> larave
             "utilidad_neta": utilidad,
             "cantidad_movimientos": movimientos.len(),
         },
-    })))
+    }))
+}
+
+pub async fn reporte_financiero(Query(filters): Query<ReporteFilters>) -> laravel::Result<Response> {
+    let fmt = filters
+        .formato
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("json")
+        .to_lowercase();
+    let body = compute_reporte_financiero_json(&filters).await?;
+
+    if fmt == "pdf" {
+        let data = &body["data"];
+        let lines = vec![
+            format!("Ingresos totales: Bs {}", data["ingresos"]),
+            format!("Egresos totales: Bs {}", data["egresos"]),
+            format!("Utilidad neta: Bs {}", data["utilidad_neta"]),
+            format!("Cantidad de movimientos: {}", data["cantidad_movimientos"]),
+        ];
+        return Ok(pdf_response("reporte-financiero.pdf", "Reporte Financiero", &lines));
+    }
+    if matches!(fmt.as_str(), "csv" | "excel") {
+        let data = &body["data"];
+        let rows = vec![vec![
+            data["ingresos"].to_string(),
+            data["egresos"].to_string(),
+            data["utilidad_neta"].to_string(),
+            data["cantidad_movimientos"].to_string(),
+        ]];
+        return Ok(csv_response(
+            "reporte-financiero.csv",
+            &["Ingresos", "Egresos", "UtilidadNeta", "Movimientos"],
+            &rows,
+        ));
+    }
+
+    Ok(Response::new(Json(body)))
 }
 
 pub async fn libro_caja(Query(filters): Query<ReporteFilters>) -> laravel::Result<Json<Value>> {

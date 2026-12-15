@@ -6,8 +6,8 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
-use crate::http::handlers::admin::resources::producto_resource;
-use crate::http::handlers::admin::responses::json_error;
+use crate::http::handlers::admin::resources::{producto_resource, productos_resource_batch};
+use crate::http::handlers::admin::responses::{json_error, paginate_vec};
 use crate::http::middleware::has_permission;
 use crate::models::{Auditoria, CategoriaInventario, DetalleCompra, DetalleVenta, Producto, Usuario};
 use crate::services::barcode::generate_code128_png;
@@ -18,6 +18,8 @@ pub struct ProductoFilters {
     pub buscar: Option<String>,
     pub activo: Option<bool>,
     pub stock_bajo: Option<bool>,
+    pub page: Option<usize>,
+    pub per_page: Option<usize>,
 }
 
 #[laravel::input]
@@ -103,22 +105,28 @@ pub async fn index(
         .filter(|s| !s.is_empty());
 
     let ver_costos = can_view_costos(actor.id_usuario).await?;
-    let mut data = Vec::new();
-    for p in items {
-        if filters.stock_bajo == Some(true) && p.stock_actual > p.stock_minimo {
-            continue;
-        }
-        if let Some(ref q) = search_lower {
-            let matches = p.nombre_p.to_lowercase().contains(q)
-                || p.codigo_barra.as_deref().is_some_and(|c| c.to_lowercase().contains(q));
-            if !matches {
-                continue;
+    let filtered: Vec<Producto> = items
+        .into_iter()
+        .filter(|p| {
+            if filters.stock_bajo == Some(true) && p.stock_actual > p.stock_minimo {
+                return false;
             }
-        }
-        data.push(producto_resource(&p, ver_costos).await?);
-    }
+            if let Some(ref q) = search_lower {
+                p.nombre_p.to_lowercase().contains(q)
+                    || p.codigo_barra.as_deref().is_some_and(|c| c.to_lowercase().contains(q))
+            } else {
+                true
+            }
+        })
+        .collect();
 
-    Ok(Json(json!({ "data": data })))
+    let (page_items, meta) = paginate_vec(filtered, filters.page, filters.per_page);
+    let data = productos_resource_batch(&page_items, ver_costos).await?;
+
+    Ok(Json(json!({
+        "data": data,
+        "meta": meta,
+    })))
 }
 
 pub async fn show(Authenticated(actor): Authenticated<Usuario>, Params(id): Params<i64>) -> laravel::Result<Response> {

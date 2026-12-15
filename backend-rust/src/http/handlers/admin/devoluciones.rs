@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use crate::actions::ventas::{DevolucionItem, registrar_devolucion};
-use crate::http::handlers::admin::resources::devolucion_resource;
+use crate::http::handlers::admin::resources::{devolucion_resource, devoluciones_resource_batch};
 use crate::http::handlers::admin::responses::{json_created, json_error, json_ok_data};
 use crate::models::{Devolucion, Usuario};
 
@@ -30,11 +30,7 @@ pub async fn index() -> laravel::Result<Json<Value>> {
         .get()
         .await?;
 
-    let mut data = Vec::with_capacity(items.len());
-    for dev in items {
-        data.push(devolucion_resource(&dev).await?);
-    }
-
+    let data = devoluciones_resource_batch(&items).await?;
     Ok(Json(json!({ "data": data })))
 }
 

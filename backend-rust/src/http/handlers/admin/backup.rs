@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 
 use laravel::auth::Authenticated;
+use laravel::db;
 use laravel::http::StatusCode;
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
@@ -107,25 +108,147 @@ pub async fn importar(
     Authenticated(actor): Authenticated<Usuario>,
     Valid(form): Valid<ImportBackupInput>,
 ) -> laravel::Result<Response> {
-    if !form.backup.is_object() {
+    let Some(obj) = form.backup.as_object() else {
         return Ok(json_error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "El respaldo debe ser un objeto JSON válido.",
         ));
-    }
+    };
 
-    let _ = create!(Auditoria {
-        id_usuario: Some(actor.id_usuario),
-        tabla_afectada: "respaldo",
-        id_registro: 0,
-        accion: "RESPALDO_IMPORTADO",
-        datos_antes: None,
-        datos_despues: Some(json!({ "keys": form.backup.as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()) })),
+    let actor_id = actor.id_usuario;
+    let backup_obj = obj.clone();
+
+    let counts = db::transaction(async |_tx| {
+        let mut restored_configs: usize = 0;
+        let mut restored_clientes: usize = 0;
+        let mut restored_metodos: usize = 0;
+        let mut restored_categorias_fin: usize = 0;
+
+        if let Some(arr) = backup_obj.get("configuracion").and_then(Value::as_array) {
+            for item in arr {
+                let Some(clave) = item.get("clave").and_then(Value::as_str) else {
+                    continue;
+                };
+                let Some(valor) = item.get("valor").and_then(Value::as_str) else {
+                    continue;
+                };
+                let desc = item.get("descripcion").and_then(Value::as_str).map(str::to_string);
+
+                if let Some(mut existing) = Configuracion::first_where(Configuracion::clave.eq(clave)).await? {
+                    update!(existing {
+                        id_usuario: Some(actor_id),
+                        valor: valor,
+                        descripcion: desc,
+                    })
+                    .await?;
+                } else {
+                    create!(Configuracion {
+                        id_usuario: Some(actor_id),
+                        clave: clave,
+                        valor: valor,
+                        descripcion: desc,
+                    })
+                    .await?;
+                }
+                restored_configs += 1;
+            }
+        }
+
+        if let Some(arr) = backup_obj.get("metodo_pago").and_then(Value::as_array) {
+            for item in arr {
+                let Some(nombre) = item.get("nombre").and_then(Value::as_str) else {
+                    continue;
+                };
+                let activo = item.get("activo").and_then(Value::as_bool).unwrap_or(true);
+                if MetodoPago::first_where(MetodoPago::nombre.eq(nombre)).await?.is_none() {
+                    create!(MetodoPago {
+                        nombre: nombre,
+                        activo: activo,
+                    })
+                    .await?;
+                    restored_metodos += 1;
+                }
+            }
+        }
+
+        if let Some(arr) = backup_obj.get("categoria_financiero").and_then(Value::as_array) {
+            for item in arr {
+                let Some(nombre) = item.get("nombre").and_then(Value::as_str) else {
+                    continue;
+                };
+                let Some(tipo) = item.get("tipo").and_then(Value::as_str) else {
+                    continue;
+                };
+                let clasificacion = item.get("clasificacion").and_then(Value::as_str).map(str::to_string);
+                if CategoriaFinanciero::first_where(CategoriaFinanciero::nombre.eq(nombre))
+                    .await?
+                    .is_none()
+                {
+                    create!(CategoriaFinanciero {
+                        nombre: nombre,
+                        tipo: tipo,
+                        clasificacion: clasificacion,
+                    })
+                    .await?;
+                    restored_categorias_fin += 1;
+                }
+            }
+        }
+
+        if let Some(arr) = backup_obj.get("clientes").and_then(Value::as_array) {
+            for item in arr {
+                let Some(nombre) = item.get("nombre").and_then(Value::as_str) else {
+                    continue;
+                };
+                let cedula_i = item.get("cedula_i").and_then(Value::as_str).map(str::to_string);
+                let telefono = item.get("telefono").and_then(Value::as_str).map(str::to_string);
+                let direccion = item.get("direccion").and_then(Value::as_str).map(str::to_string);
+                let activo = item.get("activo").and_then(Value::as_bool).unwrap_or(true);
+
+                let exists = if let Some(ref ci) = cedula_i {
+                    Cliente::first_where(Cliente::cedula_i.eq(ci.as_str())).await?.is_some()
+                } else {
+                    Cliente::first_where(Cliente::nombre.eq(nombre)).await?.is_some()
+                };
+
+                if !exists {
+                    create!(Cliente {
+                        nombre: nombre,
+                        telefono: telefono,
+                        cedula_i: cedula_i,
+                        direccion: direccion,
+                        activo: activo,
+                    })
+                    .await?;
+                    restored_clientes += 1;
+                }
+            }
+        }
+
+        let summary = json!({
+            "configuracion": restored_configs,
+            "metodo_pago": restored_metodos,
+            "categoria_financiero": restored_categorias_fin,
+            "clientes": restored_clientes,
+        });
+
+        let _ = create!(Auditoria {
+            id_usuario: Some(actor_id),
+            tabla_afectada: "respaldo",
+            id_registro: 0,
+            accion: "RESPALDO_IMPORTADO",
+            datos_antes: None,
+            datos_despues: Some(summary.clone()),
+        })
+        .await;
+
+        Ok(summary)
     })
-    .await;
+    .await?;
 
     Ok(Response::new(Json(json!({
         "success": true,
-        "message": "Respaldo validado y registrado en auditoría.",
+        "message": "Respaldo restaurado y registrado en auditoría.",
+        "data": counts,
     }))))
 }

@@ -9,6 +9,7 @@ use serde_json::json;
 
 use crate::actions::ActionError;
 use crate::models::{Auditoria, Caja, CategoriaFinanciero, Compra, DetalleCompra, MovimientoFinanciero, Producto};
+use crate::services::notificaciones_stock::evaluar_stock_productos;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SaldoCajasCerradas {
@@ -231,10 +232,15 @@ pub async fn registrar_compra(cmd: RegistrarCompraCommand) -> Result<(Compra, Ve
     })
     .await;
 
-    match result? {
-        Ok(res) => Ok(res),
-        Err(msg) => Err(ActionError::Business(msg)),
-    }
+    let (compra, detalles) = match result? {
+        Ok(res) => res,
+        Err(msg) => return Err(ActionError::Business(msg)),
+    };
+
+    let product_ids: Vec<i64> = detalles.iter().map(|d| d.id_producto).collect();
+    let _ = evaluar_stock_productos(&product_ids).await;
+
+    Ok((compra, detalles))
 }
 
 pub async fn anular_compra(
@@ -310,8 +316,17 @@ pub async fn anular_compra(
     })
     .await;
 
-    match annul_result? {
-        Ok(c) => Ok(c),
-        Err(msg) => Err(ActionError::Business(msg)),
-    }
+    let updated = match annul_result? {
+        Ok(c) => c,
+        Err(msg) => return Err(ActionError::Business(msg)),
+    };
+
+    let dets = DetalleCompra::query()
+        .filter(DetalleCompra::id_compra.eq(updated.id_compra))
+        .get()
+        .await?;
+    let product_ids: Vec<i64> = dets.into_iter().map(|d| d.id_producto).collect();
+    let _ = evaluar_stock_productos(&product_ids).await;
+
+    Ok(updated)
 }

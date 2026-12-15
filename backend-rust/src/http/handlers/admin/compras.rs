@@ -9,12 +9,14 @@ use serde_json::json;
 use crate::actions::compras::{
     CompraItem, RegistrarCompraCommand, anular_compra, obtener_saldo_cajas_cerradas, registrar_compra,
 };
-use crate::http::handlers::admin::responses::{json_created, json_error, json_ok_data};
+use crate::http::handlers::admin::responses::{json_created, json_error, json_ok_data, paginate_vec};
 use crate::models::{Compra, DetalleCompra, Usuario};
 
 #[laravel::query]
 pub struct CompraFilters {
     pub estado: Option<String>,
+    pub page: Option<usize>,
+    pub per_page: Option<usize>,
 }
 
 #[laravel::input]
@@ -63,7 +65,11 @@ pub async fn index(Query(filters): Query<CompraFilters>) -> laravel::Result<Json
     }
 
     let compras = query.get().await?;
-    Ok(Json(json!({ "data": compras })))
+    let (data, meta) = paginate_vec(compras, filters.page, filters.per_page);
+    Ok(Json(json!({
+        "data": data,
+        "meta": meta,
+    })))
 }
 
 pub async fn show(Params(id): Params<i64>) -> laravel::Result<Response> {

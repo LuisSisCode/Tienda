@@ -6,8 +6,8 @@ use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
 use crate::actions::ventas::{RegistrarVentaCommand, VentaItem, VentaPagoItem, registrar_venta, revertir_venta};
-use crate::http::handlers::admin::resources::venta_resource;
-use crate::http::handlers::admin::responses::{json_created, json_error, json_ok_data};
+use crate::http::handlers::admin::resources::{venta_resource, ventas_resource_batch};
+use crate::http::handlers::admin::responses::{json_created, json_error, json_ok_data, paginate_vec};
 use crate::http::middleware::is_administrador;
 use crate::models::{Caja, Usuario, Venta};
 
@@ -16,6 +16,8 @@ pub struct VentaFilters {
     pub estado: Option<String>,
     pub id_caja: Option<i64>,
     pub buscar: Option<String>,
+    pub page: Option<usize>,
+    pub per_page: Option<usize>,
 }
 
 #[laravel::input]
@@ -103,22 +105,29 @@ pub async fn index(
         secs - (secs.rem_euclid(86_400))
     };
 
-    let mut data = Vec::new();
-    for v in ventas {
-        if filter_today_only && v.fecha_hora.as_second() < today_start_sec {
-            continue;
-        }
-        if let Some(ref q) = search_lower {
-            let matches_boleta = v.numero_boleta.to_string().contains(q);
-            let matches_cliente = v.razon_social.as_deref().is_some_and(|r| r.to_lowercase().contains(q));
-            if !matches_boleta && !matches_cliente {
-                continue;
+    let filtered: Vec<Venta> = ventas
+        .into_iter()
+        .filter(|v| {
+            if filter_today_only && v.fecha_hora.as_second() < today_start_sec {
+                return false;
             }
-        }
-        data.push(venta_resource(&v).await?);
-    }
+            if let Some(ref q) = search_lower {
+                let matches_boleta = v.numero_boleta.to_string().contains(q);
+                let matches_cliente = v.razon_social.as_deref().is_some_and(|r| r.to_lowercase().contains(q));
+                matches_boleta || matches_cliente
+            } else {
+                true
+            }
+        })
+        .collect();
 
-    Ok(Json(json!({ "data": data })))
+    let (page_items, meta) = paginate_vec(filtered, filters.page, filters.per_page);
+    let data = ventas_resource_batch(&page_items).await?;
+
+    Ok(Json(json!({
+        "data": data,
+        "meta": meta,
+    })))
 }
 
 pub async fn show(Authenticated(actor): Authenticated<Usuario>, Params(id): Params<i64>) -> laravel::Result<Response> {

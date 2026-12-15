@@ -4,7 +4,7 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde_json::json;
 
-use crate::http::handlers::admin::resources::rol_resource;
+use crate::http::handlers::admin::resources::{rol_resource, roles_resource_batch};
 use crate::http::handlers::admin::responses::json_error;
 use crate::models::{Modulo, PermisoRolModulo, Rol, Usuario, UsuarioRol};
 
@@ -40,10 +40,7 @@ pub struct UpdatePermisosInput {
 
 pub async fn index() -> laravel::Result<Json<serde_json::Value>> {
     let roles = Rol::query().order_by(Rol::id_rol.asc()).get().await?;
-    let mut data = Vec::with_capacity(roles.len());
-    for rol in roles {
-        data.push(rol_resource(&rol).await?);
-    }
+    let data = roles_resource_batch(&roles).await?;
 
     Ok(Json(json!({
         "data": data,

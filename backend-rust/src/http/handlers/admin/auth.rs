@@ -11,7 +11,7 @@ use serde_json::json;
 use crate::http::handlers::admin::resources::usuario_resource;
 use crate::http::handlers::admin::responses::json_error;
 use crate::models::{AuditoriaSeguridad, DispositivoConfiable, HistorialPassword, PersonalAccessToken, Usuario};
-use crate::services::pqc_auth;
+use crate::services::{mailer, pqc_auth};
 
 #[laravel::input]
 #[validate(anyone)]
@@ -572,10 +572,20 @@ pub async fn forgot_password(input: ValidRequest<EmailOnlyInput>) -> laravel::Re
         let otp = generate_otp_6();
         let now: Timestamp = laravel::now().into();
         update!(usuario {
-            codigo_verificacion: Some(otp),
+            codigo_verificacion: Some(otp.clone()),
             actualizado_en: now,
         })
         .await?;
+
+        if let Err(err) = mailer::send_text_email(
+            &correo,
+            "Código de recuperación de contraseña",
+            &format!("Tu código OTP de recuperación es: {otp}\n\nSi no solicitaste este código, ignora este mensaje."),
+        )
+        .await
+        {
+            tracing::warn!(error = %err, "No se pudo enviar correo de recuperación");
+        }
 
         log_security_event(
             "PASSWORD_RESET_OTP",
@@ -708,10 +718,20 @@ pub async fn resend_verification_email(input: ValidRequest<EmailOnlyInput>) -> l
         let otp = generate_otp_6();
         let now: Timestamp = laravel::now().into();
         update!(usuario {
-            codigo_verificacion: Some(otp),
+            codigo_verificacion: Some(otp.clone()),
             actualizado_en: now,
         })
         .await?;
+
+        if let Err(err) = mailer::send_text_email(
+            &correo,
+            "Código de verificación de correo",
+            &format!("Tu código de verificación es: {otp}"),
+        )
+        .await
+        {
+            tracing::warn!(error = %err, "No se pudo reenviar correo de verificación");
+        }
     }
 
     Ok(Response::new(Json(json!({

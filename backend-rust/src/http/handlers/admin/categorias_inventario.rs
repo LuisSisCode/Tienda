@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
-use crate::http::handlers::admin::resources::categoria_resource;
+use crate::http::handlers::admin::resources::{categoria_resource, categorias_resource_batch};
 use crate::http::handlers::admin::responses::json_error;
 use crate::models::{CategoriaInventario, Inventario, Producto, Usuario};
 
@@ -55,18 +55,19 @@ pub async fn index(Query(filters): Query<CategoriaFilters>) -> laravel::Result<J
         .map(|s| s.trim().to_lowercase())
         .filter(|s| !s.is_empty());
 
-    let mut data = Vec::new();
-    for cat in items {
-        if let Some(ref q) = search_lower {
-            let matches = cat.nombre.to_lowercase().contains(q)
-                || cat.descripcion.as_deref().is_some_and(|d| d.to_lowercase().contains(q));
-            if !matches {
-                continue;
+    let filtered: Vec<CategoriaInventario> = items
+        .into_iter()
+        .filter(|cat| {
+            if let Some(ref q) = search_lower {
+                cat.nombre.to_lowercase().contains(q)
+                    || cat.descripcion.as_deref().is_some_and(|d| d.to_lowercase().contains(q))
+            } else {
+                true
             }
-        }
-        data.push(categoria_resource(&cat).await?);
-    }
+        })
+        .collect();
 
+    let data = categorias_resource_batch(&filtered).await?;
     Ok(Json(json!({ "data": data })))
 }
 

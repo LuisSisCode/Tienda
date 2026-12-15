@@ -11,6 +11,7 @@ use crate::models::{
     Auditoria, Caja, CategoriaFinanciero, DetalleDevolucion, DetalleVenta, Devolucion, MetodoPago, MovimientoCaja,
     MovimientoFinanciero, Producto, Venta, VentaPago,
 };
+use crate::services::notificaciones_stock::evaluar_stock_productos;
 
 pub struct VentaItem {
     pub id_producto: i64,
@@ -275,10 +276,15 @@ pub async fn registrar_venta(cmd: RegistrarVentaCommand) -> Result<Venta, Action
     })
     .await;
 
-    match venta_result? {
-        Ok(v) => Ok(v),
-        Err(msg) => Err(ActionError::Business(msg)),
-    }
+    let venta = match venta_result? {
+        Ok(v) => v,
+        Err(msg) => return Err(ActionError::Business(msg)),
+    };
+
+    let product_ids: Vec<i64> = prepared.iter().map(|(pid, ..)| *pid).collect();
+    let _ = evaluar_stock_productos(&product_ids).await;
+
+    Ok(venta)
 }
 
 pub async fn revertir_venta(id_venta: i64, actor_id: i64, motivo: Option<String>) -> Result<Venta, ActionError> {
@@ -297,9 +303,11 @@ pub async fn revertir_venta(id_venta: i64, actor_id: i64, motivo: Option<String>
             .await?;
 
         let now: Timestamp = laravel::now().into();
+        let mut affected_products = Vec::with_capacity(detalles.len());
         for mut det in detalles {
             let qty = det.cantidad;
             let pid = det.id_producto;
+            affected_products.push(pid);
             db::query!(
                 tx,
                 "UPDATE productos
@@ -340,11 +348,13 @@ pub async fn revertir_venta(id_venta: i64, actor_id: i64, motivo: Option<String>
         })
         .await?;
 
-        Ok(v)
+        Ok((v, affected_products))
     })
     .await?;
 
-    Ok(updated_venta)
+    let _ = evaluar_stock_productos(&updated_venta.1).await;
+
+    Ok(updated_venta.0)
 }
 
 pub async fn registrar_devolucion(
@@ -494,8 +504,17 @@ pub async fn registrar_devolucion(
     })
     .await;
 
-    match dev_result? {
-        Ok(d) => Ok(d),
-        Err(msg) => Err(ActionError::Business(msg)),
-    }
+    let devolucion = match dev_result? {
+        Ok(d) => d,
+        Err(msg) => return Err(ActionError::Business(msg)),
+    };
+
+    let dets = DetalleDevolucion::query()
+        .filter(DetalleDevolucion::id_devolucion.eq(devolucion.id_devolucion))
+        .get()
+        .await?;
+    let product_ids: Vec<i64> = dets.into_iter().map(|d| d.id_producto).collect();
+    let _ = evaluar_stock_productos(&product_ids).await;
+
+    Ok(devolucion)
 }

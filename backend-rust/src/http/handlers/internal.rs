@@ -40,7 +40,9 @@ pub async fn verify_internal_service_key(request: Request, next: Next) -> Respon
 }
 
 pub async fn ventas() -> laravel::Result<Json<Value>> {
-    reportes::reporte_ventas(Query(reportes::ReporteFilters::default())).await
+    Ok(Json(
+        reportes::compute_reporte_ventas_json(&reportes::ReporteFilters::default()).await?,
+    ))
 }
 
 pub async fn alquileres() -> Json<Value> {
@@ -56,7 +58,9 @@ pub async fn productos() -> laravel::Result<Json<Value>> {
 }
 
 pub async fn financiero() -> laravel::Result<Json<Value>> {
-    reportes::reporte_financiero(Query(reportes::ReporteFilters::default())).await
+    Ok(Json(
+        reportes::compute_reporte_financiero_json(&reportes::ReporteFilters::default()).await?,
+    ))
 }
 
 pub async fn general() -> laravel::Result<Json<Value>> {

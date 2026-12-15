@@ -1,0 +1,191 @@
+openapi: 3.1.0
+info:
+  title: Tienda Admin API (Rust + PQC)
+  version: 1.0.0
+  description: API administrativa e interna en Rust con autenticación post-cuántica (ML-DSA-65 + AES-256-GCM + Argon2id).
+servers:
+  - url: /api
+components:
+  securitySchemes:
+    pqcBearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: PQC-ML-DSA-65
+    pqcSessionCookie:
+      type: apiKey
+      in: cookie
+      name: pqc_session_token
+    internalServiceKey:
+      type: apiKey
+      in: header
+      name: X-Internal-API-Key
+security:
+  - pqcBearerAuth: []
+  - pqcSessionCookie: []
+paths:
+  /admin/auth/login:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Iniciar sesión y emitir token PQC o desafío MFA
+      responses:
+        "200":
+          description: Sesión o desafío MFA emitido
+        "401":
+          description: Credenciales inválidas
+  /admin/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Cerrar sesión y revocar token PQC
+      responses:
+        "200":
+          description: Sesión cerrada
+  /admin/auth/me:
+    get:
+      tags: [Auth]
+      summary: Perfil del usuario autenticado
+      responses:
+        "200":
+          description: Datos del usuario y permisos
+  /admin/auth/change-password:
+    post:
+      tags: [Auth]
+      summary: Cambiar contraseña (exige contraseña actual y prohíbe reutilizar recientes)
+      responses:
+        "200":
+          description: Contraseña actualizada
+  /admin/usuarios:
+    get:
+      tags: [Usuarios]
+      summary: Listar usuarios paginados con roles y permisos
+      responses:
+        "200":
+          description: Lista paginada de usuarios
+    post:
+      tags: [Usuarios]
+      summary: Crear usuario
+      responses:
+        "201":
+          description: Usuario creado
+  /admin/usuarios/{id}/activar-manual:
+    post:
+      tags: [Usuarios]
+      summary: Activar usuario y verificar correo manualmente
+      responses:
+        "200":
+          description: Usuario activado
+  /admin/productos:
+    get:
+      tags: [Inventario]
+      summary: Listar productos paginados con filtros y stock
+      responses:
+        "200":
+          description: Lista paginada de productos
+    post:
+      tags: [Inventario]
+      summary: Crear producto
+      responses:
+        "201":
+          description: Producto creado
+  /admin/productos/{id}/codigo-barras:
+    get:
+      tags: [Inventario]
+      summary: Generar imagen PNG Code128B del código de barras
+      responses:
+        "200":
+          description: Imagen PNG
+          content:
+            image/png: {}
+  /admin/compras/saldo-cajas-cerradas:
+    get:
+      tags: [Inventario]
+      summary: Consultar saldo disponible acumulado en cajas cerradas
+      responses:
+        "200":
+          description: Saldo disponible en Bs y centavos
+  /admin/compras:
+    get:
+      tags: [Inventario]
+      summary: Listar compras paginadas
+      responses:
+        "200":
+          description: Lista paginada
+    post:
+      tags: [Inventario]
+      summary: Registrar compra y actualizar stock/movimiento financiero
+      responses:
+        "201":
+          description: Compra registrada
+  /admin/ventas:
+    get:
+      tags: [Ventas]
+      summary: Listar ventas paginadas
+      responses:
+        "200":
+          description: Lista paginada de ventas
+    post:
+      tags: [Ventas]
+      summary: Registrar venta con caja abierta, stock atómico y alertas de stock
+      responses:
+        "201":
+          description: Venta registrada
+  /admin/ventas/{id}/revert:
+    post:
+      tags: [Ventas]
+      summary: Revertir/anular venta y restaurar stock
+      responses:
+        "200":
+          description: Venta anulada
+  /admin/ventas/{id}/devolucion:
+    post:
+      tags: [Ventas]
+      summary: Registrar devolución parcial o total
+      responses:
+        "201":
+          description: Devolución registrada
+  /admin/cajas/{id}/pdf:
+    get:
+      tags: [Cajas]
+      summary: Descargar resumen de cierre de caja en PDF
+      responses:
+        "200":
+          description: Documento PDF
+          content:
+            application/pdf: {}
+  /admin/reportes/ventas:
+    get:
+      tags: [Reportes]
+      summary: Reporte de ventas (JSON, CSV/Excel o PDF vía ?formato=)
+      responses:
+        "200":
+          description: Reporte generado
+  /admin/reportes/financiero:
+    get:
+      tags: [Reportes]
+      summary: Reporte financiero (JSON, CSV/Excel o PDF vía ?formato=)
+      responses:
+        "200":
+          description: Reporte financiero generado
+  /admin/respaldo/exportar:
+    get:
+      tags: [Configuracion]
+      summary: Exportar respaldo JSON
+      responses:
+        "200":
+          description: Respaldo generado
+  /admin/respaldo/importar:
+    post:
+      tags: [Configuracion]
+      summary: Restaurar respaldo JSON transaccionalmente
+      responses:
+        "200":
+          description: Respaldo restaurado
+  /internal/reportes-data/general:
+    get:
+      tags: [Internal]
+      security:
+        - internalServiceKey: []
+      summary: Resumen interno para microservicio de reportes
+      responses:
+        "200":
+          description: Datos agregados

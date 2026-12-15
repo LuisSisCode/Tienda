@@ -8,8 +8,8 @@ use laravel::time::Timestamp;
 use rand::RngExt;
 use serde_json::json;
 
-use crate::http::handlers::admin::resources::usuario_resource;
-use crate::http::handlers::admin::responses::json_error;
+use crate::http::handlers::admin::resources::{usuario_resource, usuarios_resource_batch};
+use crate::http::handlers::admin::responses::{json_error, paginate_vec};
 use crate::http::middleware::has_permission;
 use crate::http::middleware::is_administrador;
 use crate::models::{HistorialPassword, Rol, Usuario, UsuarioRol};
@@ -18,6 +18,8 @@ use crate::models::{HistorialPassword, Rol, Usuario, UsuarioRol};
 pub struct UsuarioFilters {
     pub search: Option<String>,
     pub estado: Option<String>,
+    pub page: Option<usize>,
+    pub per_page: Option<usize>,
 }
 
 #[laravel::input]
@@ -79,21 +81,25 @@ pub async fn index(Query(filters): Query<UsuarioFilters>) -> laravel::Result<Jso
         .map(|s| s.trim().to_lowercase())
         .filter(|s| !s.is_empty());
 
-    let mut data = Vec::new();
-    for u in usuarios {
-        if let Some(ref q) = search_lower {
-            let matches = u.nombre.to_lowercase().contains(q)
-                || u.apellidos.to_lowercase().contains(q)
-                || u.correo.to_lowercase().contains(q);
-            if !matches {
-                continue;
+    let filtered: Vec<Usuario> = usuarios
+        .into_iter()
+        .filter(|u| {
+            if let Some(ref q) = search_lower {
+                u.nombre.to_lowercase().contains(q)
+                    || u.apellidos.to_lowercase().contains(q)
+                    || u.correo.to_lowercase().contains(q)
+            } else {
+                true
             }
-        }
-        data.push(usuario_resource(&u).await?);
-    }
+        })
+        .collect();
+
+    let (page_items, meta) = paginate_vec(filtered, filters.page, filters.per_page);
+    let data = usuarios_resource_batch(&page_items).await?;
 
     Ok(Json(json!({
         "data": data,
+        "meta": meta,
     })))
 }
 
