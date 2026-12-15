@@ -414,5 +414,55 @@ async fn caja_venta_revert_finanzas_and_config_work_end_to_end(app: Application)
         .await
         .assert_ok();
 
+    // Caja PDF endpoint
+    let pdf_res = app
+        .get(format!("/api/admin/cajas/{id_caja}/pdf"))
+        .header("authorization", format!("Bearer {token}"))
+        .await;
+    pdf_res.assert_ok();
+    assert!(pdf_res.json()["resumen"].is_object());
+
+    // Backup export + download + path-traversal rejection
+    let exp_res = app
+        .get("/api/admin/respaldo/exportar")
+        .header("authorization", format!("Bearer {token}"))
+        .await;
+    exp_res.assert_ok();
+    let filename = exp_res.json()["filename"].as_str().unwrap().to_string();
+
+    app.get(format!("/api/admin/respaldo/descargar/{filename}"))
+        .header("authorization", format!("Bearer {token}"))
+        .await
+        .assert_ok();
+
+    app.get("/api/admin/respaldo/descargar/..%2F.env")
+        .header("authorization", format!("Bearer {token}"))
+        .await
+        .assert_status(400);
+
+    // Hardware config + QZ PQC signature
+    app.post("/api/admin/hardware/config")
+        .header("authorization", format!("Bearer {token}"))
+        .json(json!({ "printer_name": "POS-80", "paper_width_mm": 80, "auto_print": true }))
+        .await
+        .assert_ok();
+
+    let qz_res = app
+        .post("/api/admin/hardware/qz-sign")
+        .header("authorization", format!("Bearer {token}"))
+        .json(json!({ "to_sign": "qz-challenge-123" }))
+        .await;
+    qz_res.assert_ok();
+    assert_eq!(qz_res.json()["algorithm"], "ML-DSA-65");
+
+    // Forgot password flow
+    app.post("/api/admin/auth/forgot-password")
+        .json(json!({ "correo": "sales-admin@tienda.local" }))
+        .await
+        .assert_ok();
+
+    // Internal endpoint without key returns 503
+    app.get("/api/internal/reportes-data/general").await.assert_status(503);
+
     Ok(())
 }

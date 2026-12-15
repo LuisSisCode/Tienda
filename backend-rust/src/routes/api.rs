@@ -4,9 +4,10 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use crate::http::handlers::admin::{
-    auth, cajas, categorias_inventario, clientes, compras, config_auditoria, devoluciones, dispositivos, finanzas,
-    inventarios, metodos_pago, notificaciones, productos, reportes, roles, usuarios, ventas,
+    auth, backup, cajas, categorias_inventario, clientes, compras, config_auditoria, devoluciones, dispositivos,
+    finanzas, hardware, inventarios, metodos_pago, notificaciones, productos, reportes, roles, usuarios, ventas,
 };
+use crate::http::handlers::internal;
 use crate::http::middleware::{PqcTokens, check_permission, ensure_active_account, require_token_ability};
 
 pub fn routes(route: &mut Router) {
@@ -16,6 +17,21 @@ pub fn routes(route: &mut Router) {
         route
             .post("/auth/login", auth::login)
             .middleware(Throttle::per_minute(10).bucket("login"));
+        route
+            .post("/auth/verify-email", auth::verify_email)
+            .middleware(Throttle::per_minute(10).bucket("login"));
+        route
+            .post("/auth/resend-verification-email", auth::resend_verification_email)
+            .middleware(Throttle::per_minute(10).bucket("login"));
+        route
+            .post("/auth/forgot-password", auth::forgot_password)
+            .middleware(Throttle::per_minute(10).bucket("login"));
+        route
+            .post("/auth/reset-password", auth::reset_password_with_otp)
+            .middleware(Throttle::per_minute(10).bucket("login"));
+        route
+            .post("/auth/recover-master-key", auth::recover_with_master_key)
+            .middleware(Throttle::per_minute(10).bucket("login"));
 
         route.middleware(Authenticate::via::<PqcTokens>()).group(|route| {
             route.post("/auth/logout", auth::logout);
@@ -24,6 +40,9 @@ pub fn routes(route: &mut Router) {
                 .post("/auth/mfa/verify", auth::verify_mfa)
                 .middleware(require_token_ability(vec!["mfa-verify"]))
                 .middleware(Throttle::per_minute(10).bucket("mfa"));
+            route
+                .post("/auth/mfa/resend-otp", auth::resend_login_otp)
+                .middleware(require_token_ability(vec!["mfa-verify"]));
 
             route.middleware(ensure_active_account).group(|route| {
                 route
@@ -161,6 +180,7 @@ pub fn routes(route: &mut Router) {
                             route.get("/cajas", cajas::index);
                             route.get("/cajas/activa", cajas::activa);
                             route.get("/cajas/{id}/resumen", cajas::resumen);
+                            route.get("/cajas/{id}/pdf", cajas::descargar_pdf);
                             route.get("/devoluciones", devoluciones::index);
                             route.get("/devoluciones/{id}", devoluciones::show);
                         });
@@ -255,15 +275,39 @@ pub fn routes(route: &mut Router) {
                             route.get("/auditorias-seguridad", config_auditoria::auditoria_seguridad_index);
                             route.get("/auditorias/{id}", config_auditoria::auditoria_show);
                             route.get("/configuraciones", config_auditoria::config_index);
+                            route.get("/respaldo/exportar", backup::exportar);
+                            route.get("/respaldo/descargar/{filename}", backup::descargar);
                         });
 
                     route
                         .middleware(check_permission("Configuracion".into(), "puede_editar".into()))
                         .group(|route| {
                             route.put("/configuraciones/{clave}", config_auditoria::config_update);
+                            route.post("/respaldo/importar", backup::importar);
                         });
+
+                    route.get("/hardware/printers", hardware::get_printers);
+                    route.get("/hardware/config", hardware::get_config);
+                    route.post("/hardware/config", hardware::save_config);
+                    route.post("/hardware/set-default-printer", hardware::set_default_printer);
+                    route.post("/hardware/prepare-print", hardware::prepare_print);
+                    route.post("/hardware/clear-print-queue", hardware::clear_print_queue);
+                    route.post("/hardware/qz-sign", hardware::sign_qz);
+                    route.get("/hardware/qz-cert", hardware::get_qz_cert);
                 });
             });
         });
     });
+
+    route
+        .prefix("/internal/reportes-data")
+        .middleware(internal::verify_internal_service_key)
+        .group(|route| {
+            route.get("/ventas", internal::ventas);
+            route.get("/alquileres", internal::alquileres);
+            route.get("/productos", internal::productos);
+            route.get("/financiero", internal::financiero);
+            route.get("/general", internal::general);
+            route.get("/dashboard", internal::general);
+        });
 }

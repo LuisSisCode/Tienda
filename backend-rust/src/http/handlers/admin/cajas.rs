@@ -110,6 +110,37 @@ pub async fn resumen(Params(id): Params<i64>) -> laravel::Result<Response> {
     }))))
 }
 
+pub async fn descargar_pdf(Params(id): Params<i64>) -> laravel::Result<Response> {
+    let Some(caja) = Caja::find(id).await? else {
+        return Ok(json_error(StatusCode::NOT_FOUND, "Caja no encontrada."));
+    };
+
+    let ventas = Venta::query()
+        .filter(Venta::id_caja.eq(id) & Venta::estado.eq("completada"))
+        .get()
+        .await?;
+    let mut total_ventas = Decimal::from(0);
+    for v in &ventas {
+        total_ventas += v.total.clone();
+    }
+    let (movimientos, ingresos_caja, egresos_caja) = calc_movimientos_caja(id).await?;
+    let monto_esperado =
+        caja.monto_apertura.clone() + total_ventas.clone() + ingresos_caja.clone() - egresos_caja.clone();
+
+    Ok(Response::new(Json(json!({
+        "success": true,
+        "caja": caja,
+        "resumen": {
+            "cantidad_ventas": ventas.len(),
+            "total_ventas": total_ventas,
+            "ingresos_caja": ingresos_caja,
+            "egresos_caja": egresos_caja,
+            "monto_esperado": monto_esperado,
+        },
+        "movimientos": movimientos,
+    }))))
+}
+
 pub async fn registrar_movimiento(
     Authenticated(actor): Authenticated<Usuario>,
     Valid(form): Valid<MovimientoCajaInput>,

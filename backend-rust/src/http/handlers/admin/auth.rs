@@ -47,6 +47,44 @@ pub struct DisableMfaInput {
     pub contrasena: String,
 }
 
+#[laravel::input]
+#[validate(anyone)]
+pub struct EmailOnlyInput {
+    #[validate(required, email)]
+    pub correo: String,
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct VerifyEmailInput {
+    #[validate(required, email)]
+    pub correo: String,
+    #[validate(required, min_length(6), max_length(6))]
+    pub codigo: String,
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct ResetPasswordOtpInput {
+    #[validate(required, email)]
+    pub correo: String,
+    #[validate(required, min_length(6), max_length(6))]
+    pub codigo: String,
+    #[validate(required, min_length(12), max_length(128))]
+    pub nueva_contrasena: String,
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct RecoverMasterKeyInput {
+    #[validate(required, email)]
+    pub correo: String,
+    #[validate(required)]
+    pub clave_maestra: String,
+    #[validate(required, min_length(12), max_length(128))]
+    pub nueva_contrasena: String,
+}
+
 fn json_error(status: StatusCode, message: &str) -> Response {
     Response::new((
         status,
@@ -487,4 +525,231 @@ pub async fn disable_mfa(
         "success": true,
         "message": "MFA desactivado correctamente.",
     }))))
+}
+
+fn generate_otp_6() -> String {
+    let n: u32 = rand::rng().random_range(100_000..=999_999);
+    n.to_string()
+}
+
+pub async fn forgot_password(input: ValidRequest<EmailOnlyInput>) -> laravel::Result<Response> {
+    let (form, request) = input.into_parts();
+    let correo = form.correo.trim().to_lowercase();
+
+    if let Some(mut usuario) = Usuario::first_where(Usuario::correo.eq(&correo)).await? {
+        let otp = generate_otp_6();
+        let now: Timestamp = laravel::now().into();
+        update!(usuario {
+            codigo_verificacion: Some(otp),
+            actualizado_en: now,
+        })
+        .await?;
+
+        log_security_event(
+            "PASSWORD_RESET_OTP",
+            &request,
+            Some(usuario.id_usuario),
+            Some(usuario.id_usuario),
+            None,
+        )
+        .await;
+    }
+
+    Ok(Response::new(Json(json!({
+        "success": true,
+        "message": "Si el correo existe, se generó un código de recuperación.",
+    }))))
+}
+
+pub async fn reset_password_with_otp(input: ValidRequest<ResetPasswordOtpInput>) -> laravel::Result<Response> {
+    let (form, request) = input.into_parts();
+    let correo = form.correo.trim().to_lowercase();
+
+    let Some(mut usuario) = Usuario::first_where(Usuario::correo.eq(&correo)).await? else {
+        return Ok(json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Código inválido o expirado.",
+        ));
+    };
+
+    if usuario.codigo_verificacion.as_deref() != Some(form.codigo.trim()) {
+        return Ok(json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Código inválido o expirado.",
+        ));
+    }
+
+    if hash::check(&form.nueva_contrasena, &usuario.contrasena).await {
+        return Ok(json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "La nueva contraseña no puede ser igual a la actual.",
+        ));
+    }
+
+    let prev_hash = usuario.contrasena.as_str().to_string();
+    let now: Timestamp = laravel::now().into();
+    update!(usuario {
+        contrasena: form.nueva_contrasena.as_str(),
+        password_changed: true,
+        codigo_verificacion: None::<String>,
+        intentos_fallidos: 0,
+        bloqueado_hasta: None::<Timestamp>,
+        actualizado_en: now,
+    })
+    .await?;
+
+    create!(HistorialPassword {
+        id_usuario: usuario.id_usuario,
+        password_hash: prev_hash,
+    })
+    .await?;
+
+    let old_tokens = PersonalAccessToken::query()
+        .filter(PersonalAccessToken::id_usuario.eq(usuario.id_usuario))
+        .get()
+        .await?;
+    for tok in old_tokens {
+        tok.delete().await?;
+    }
+
+    log_security_event(
+        "PASSWORD_RESET_SUCCESS",
+        &request,
+        Some(usuario.id_usuario),
+        Some(usuario.id_usuario),
+        None,
+    )
+    .await;
+
+    Ok(Response::new(Json(json!({
+        "success": true,
+        "message": "Contraseña restablecida con éxito.",
+    }))))
+}
+
+pub async fn verify_email(input: ValidRequest<VerifyEmailInput>) -> laravel::Result<Response> {
+    let (form, request) = input.into_parts();
+    let correo = form.correo.trim().to_lowercase();
+
+    let Some(mut usuario) = Usuario::first_where(Usuario::correo.eq(&correo)).await? else {
+        return Ok(json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Código de verificación inválido.",
+        ));
+    };
+
+    if usuario.codigo_verificacion.as_deref() != Some(form.codigo.trim()) {
+        return Ok(json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Código de verificación inválido.",
+        ));
+    }
+
+    let now: Timestamp = laravel::now().into();
+    update!(usuario {
+        codigo_verificacion: None::<String>,
+        correo_verificado_en: Some(now),
+        actualizado_en: now,
+    })
+    .await?;
+
+    log_security_event(
+        "EMAIL_VERIFIED",
+        &request,
+        Some(usuario.id_usuario),
+        Some(usuario.id_usuario),
+        None,
+    )
+    .await;
+
+    Ok(Response::new(Json(json!({
+        "success": true,
+        "message": "Correo verificado correctamente.",
+    }))))
+}
+
+pub async fn resend_verification_email(input: ValidRequest<EmailOnlyInput>) -> laravel::Result<Response> {
+    let (form, _request) = input.into_parts();
+    let correo = form.correo.trim().to_lowercase();
+
+    if let Some(mut usuario) = Usuario::first_where(Usuario::correo.eq(&correo)).await? {
+        let otp = generate_otp_6();
+        let now: Timestamp = laravel::now().into();
+        update!(usuario {
+            codigo_verificacion: Some(otp),
+            actualizado_en: now,
+        })
+        .await?;
+    }
+
+    Ok(Response::new(Json(json!({
+        "success": true,
+        "message": "Si la cuenta existe, se reenvió el código de verificación.",
+    }))))
+}
+
+pub async fn recover_with_master_key(input: ValidRequest<RecoverMasterKeyInput>) -> laravel::Result<Response> {
+    let (form, request) = input.into_parts();
+    let expected = std::env::var("ADMIN_MASTER_KEY")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let Some(master_key) = expected else {
+        return Ok(json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Recuperación con clave maestra no habilitada.",
+        ));
+    };
+
+    if form.clave_maestra.trim() != master_key {
+        log_security_event("MASTER_KEY_RECOVERY_FAILED", &request, None, None, None).await;
+        return Ok(json_error(StatusCode::UNAUTHORIZED, "Clave maestra inválida."));
+    }
+
+    let correo = form.correo.trim().to_lowercase();
+    let Some(mut usuario) = Usuario::first_where(Usuario::correo.eq(&correo)).await? else {
+        return Ok(json_error(StatusCode::NOT_FOUND, "Usuario no encontrado."));
+    };
+
+    let prev_hash = usuario.contrasena.as_str().to_string();
+    let now: Timestamp = laravel::now().into();
+    update!(usuario {
+        contrasena: form.nueva_contrasena.as_str(),
+        password_changed: true,
+        intentos_fallidos: 0,
+        bloqueado_hasta: None::<Timestamp>,
+        actualizado_en: now,
+    })
+    .await?;
+
+    create!(HistorialPassword {
+        id_usuario: usuario.id_usuario,
+        password_hash: prev_hash,
+    })
+    .await?;
+
+    log_security_event(
+        "MASTER_KEY_RECOVERY_SUCCESS",
+        &request,
+        Some(usuario.id_usuario),
+        Some(usuario.id_usuario),
+        None,
+    )
+    .await;
+
+    Ok(Response::new(Json(json!({
+        "success": true,
+        "message": "Cuenta recuperada con éxito.",
+    }))))
+}
+
+pub async fn resend_login_otp(
+    Authenticated(usuario): Authenticated<Usuario>,
+) -> laravel::Result<Json<serde_json::Value>> {
+    Ok(Json(json!({
+        "success": true,
+        "message": "Usa el código actual de tu aplicación autenticadora.",
+        "correo": usuario.correo,
+    })))
 }
