@@ -5,7 +5,7 @@ use laravel::numeric::Decimal;
 use laravel::prelude::*;
 use serde_json::json;
 
-use crate::models::{CategoriaFinanciero, MovimientoFinanciero, Usuario};
+use crate::models::{Auditoria, CategoriaFinanciero, MovimientoFinanciero, Usuario};
 
 #[laravel::query]
 pub struct MovimientoFilters {
@@ -120,10 +120,23 @@ pub async fn categorias_update(
     }
 
     let nombre = form.nombre.unwrap_or_else(|| cat.nombre.clone());
+    let nombre_trimmed = nombre.trim().to_string();
+    let dup = CategoriaFinanciero::query()
+        .filter(CategoriaFinanciero::nombre.eq(&nombre_trimmed) & CategoriaFinanciero::id_movimiento.ne(id))
+        .first()
+        .await?
+        .is_some();
+    if dup {
+        return Ok(json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Ya existe otra categoría financiera con ese nombre.",
+        ));
+    }
+
     let clasificacion = form.clasificacion.or_else(|| cat.clasificacion.clone());
 
     update!(cat {
-        nombre: nombre.trim(),
+        nombre: nombre_trimmed,
         tipo: tipo,
         clasificacion: clasificacion,
     })
@@ -228,6 +241,16 @@ pub async fn movimientos_store(
         numero_comprobante: form.numero_comprobante.as_deref().map(str::trim).map(str::to_string),
     })
     .await?;
+
+    let _ = create!(Auditoria {
+        id_usuario: Some(actor.id_usuario),
+        tabla_afectada: "movimiento_financiero",
+        id_registro: mov.id_financiero,
+        accion: "MOVIMIENTO_FINANCIERO_CREADO",
+        datos_antes: None,
+        datos_despues: Some(json!({ "id_movimiento": mov.id_movimiento, "monto": mov.monto })),
+    })
+    .await;
 
     Ok(Response::new((
         StatusCode::CREATED,

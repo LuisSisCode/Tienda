@@ -6,7 +6,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::json;
 
-use crate::models::{Caja, Usuario, Venta};
+use crate::models::{Auditoria, Caja, Usuario, Venta};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -93,13 +93,32 @@ pub async fn abrir(
         ));
     }
 
-    let caja = create!(Caja {
+    let caja = match create!(Caja {
         id_usuario_apertura: actor.id_usuario,
         monto_apertura: form.monto_apertura,
         estado: "abierta",
         observaciones: form.observaciones.as_deref().map(str::trim).map(str::to_string),
     })
-    .await?;
+    .await
+    {
+        Ok(c) => c,
+        Err(_) => {
+            return Ok(json_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Ya existe una caja abierta. Ciérrala antes de abrir otra.",
+            ));
+        }
+    };
+
+    let _ = create!(Auditoria {
+        id_usuario: Some(actor.id_usuario),
+        tabla_afectada: "cajas",
+        id_registro: caja.id_caja,
+        accion: "CAJA_ABIERTA",
+        datos_antes: None,
+        datos_despues: Some(json!({ "monto_apertura": caja.monto_apertura })),
+    })
+    .await;
 
     Ok(Response::new((
         StatusCode::CREATED,
@@ -150,6 +169,16 @@ pub async fn cerrar(
         observaciones: observaciones,
     })
     .await?;
+
+    let _ = create!(Auditoria {
+        id_usuario: Some(actor.id_usuario),
+        tabla_afectada: "cajas",
+        id_registro: caja.id_caja,
+        accion: "CAJA_CERRADA",
+        datos_antes: Some(json!({ "estado": "abierta" })),
+        datos_despues: Some(json!({ "estado": "cerrada", "monto_cierre": caja.monto_cierre })),
+    })
+    .await;
 
     Ok(Response::new(Json(json!({
         "success": true,

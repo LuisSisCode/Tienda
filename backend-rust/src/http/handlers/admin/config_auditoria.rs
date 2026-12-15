@@ -86,6 +86,16 @@ pub async fn config_update(
     })
     .await?;
 
+    let _ = create!(Auditoria {
+        id_usuario: Some(actor.id_usuario),
+        tabla_afectada: "configuracion",
+        id_registro: created.id_configuracion,
+        accion: "CONFIG_CREADA",
+        datos_antes: None,
+        datos_despues: Some(json!({ "clave": created.clave, "valor": created.valor })),
+    })
+    .await;
+
     Ok(Response::new((
         StatusCode::CREATED,
         Json(json!({
